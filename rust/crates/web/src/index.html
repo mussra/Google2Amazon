@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>Organizador Inteligente</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#0f1218;--card:#171c26;--line:#262d3b;--tx:#e6e9ef;--tx2:#8b94a7;--ac:#6ea8ff;--ok:#5fd39a;--warn:#f0b24a;--err:#ff6b6b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 "Segoe UI",system-ui,sans-serif}
+header{display:flex;align-items:center;gap:16px;padding:14px 24px;border-bottom:1px solid var(--line)}
+header h1{font-size:17px;margin:0;font-weight:600}header .sp{flex:1}
+button{font:inherit;color:var(--tx);background:#202737;border:1px solid var(--line);border-radius:8px;padding:7px 14px;cursor:pointer}
+button:hover{border-color:var(--ac)}button.pri{background:var(--ac);color:#0b1020;border-color:var(--ac);font-weight:600}
+button:disabled{opacity:.45;cursor:default}button.mini{padding:3px 9px;font-size:12px}
+nav{display:flex;gap:4px;padding:0 24px;border-bottom:1px solid var(--line)}
+nav button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;padding:12px 16px;color:var(--tx2)}
+nav button.on{color:var(--tx);border-bottom-color:var(--ac)}
+main{padding:20px 24px;max-width:1000px;margin:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+.card h3{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--tx2)}
+.row{display:flex;gap:8px;align-items:center;margin:5px 0}.row .p{flex:1;font-family:Consolas,monospace;font-size:13px;background:#0f131b;border:1px solid var(--line);border-radius:6px;padding:6px 9px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:8px 18px}
+label.o{display:flex;gap:8px;align-items:flex-start;cursor:pointer}label.o small{display:block;color:var(--tx2)}
+label.o.peligro span{color:var(--warn)}
+input[type=text]{width:100%;font:inherit;color:var(--tx);background:#0f131b;border:1px solid var(--line);border-radius:6px;padding:7px 9px}
+#log{background:#0b0e14;border:1px solid var(--line);border-radius:8px;padding:10px;height:240px;overflow:auto;font:12.5px/1.5 Consolas,monospace;white-space:pre-wrap}
+.bar{height:6px;background:#0f131b;border-radius:4px;overflow:hidden;margin:10px 0}.bar i{display:block;height:100%;width:0;background:var(--ac);transition:width .3s}
+.bar.ind i{width:35%;animation:m 1.2s infinite ease-in-out}@keyframes m{0%{margin-left:-35%}100%{margin-left:100%}}
+#res{font-weight:600;margin-top:8px}.ok{color:var(--ok)}.err{color:var(--err)}
+.dlg{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center}.dlg.on{display:flex}
+.dlg>div{background:var(--card);border:1px solid var(--line);border-radius:12px;width:560px;max-width:94vw;max-height:80vh;display:flex;flex-direction:column;padding:16px}
+#dl{overflow:auto;flex:1;margin:10px 0;border:1px solid var(--line);border-radius:8px}#dl div{padding:6px 10px;cursor:pointer;border-bottom:1px solid var(--line)}#dl div:hover{background:#202737}
+.grp{border:1px solid var(--line);border-radius:8px;margin:8px 0;padding:8px 10px;font-family:Consolas,monospace;font-size:12.5px}.grp b{font-family:inherit;color:var(--tx2);font-weight:500}
+.aviso{border:1px solid var(--warn);color:var(--warn);border-radius:8px;padding:8px 12px;margin-bottom:12px;display:none}
+</style></head><body>
+<header><h1>🗂️ Organizador Inteligente</h1><span class="sp"></span><span style="color:var(--tx2)" id="ver">v19 · núcleo Rust</span><button onclick="salir()">Salir</button></header>
+<nav id="tabs"><button data-t="copiar" class="on">Copiar</button><button data-t="duplicados">Duplicados</button><button data-t="espejo">Espejo</button></nav>
+<main>
+<div class="card" id="cO"><h3 id="tO">Carpetas de origen</h3><div id="lO"></div><button class="mini" onclick="elegir('O')">+ Añadir carpeta</button></div>
+<div class="card" id="cD"><h3>Carpetas de destino</h3><div id="lD"></div><button class="mini" onclick="elegir('D')">+ Añadir carpeta</button></div>
+<div class="card"><h3>Opciones</h3><div class="opts" id="opts"></div><div id="pat" style="margin-top:12px"><small style="color:var(--tx2)">Nombre de los ficheros copiados (plantilla)</small><input type="text" id="patron" value="{nombre_origen}"></div></div>
+<div class="aviso" id="aviso"></div>
+<div class="card"><div style="display:flex;gap:8px"><button class="pri" id="go" onclick="iniciar()">Empezar</button><button id="stop" onclick="cancelar()" disabled>Cancelar</button></div>
+<div class="bar" id="bar"><i></i></div><div id="log"></div><div id="res"></div><div id="grupos"></div></div>
+</main>
+<div class="dlg" id="dlg"><div><b>Elegir carpeta</b><div class="row"><div class="p" id="dp"></div></div><div id="dl"></div>
+<div style="display:flex;gap:8px;justify-content:flex-end"><button onclick="cerrar()">Cancelar</button><button class="pri" id="dok" onclick="aceptar()">Usar esta carpeta</button></div></div></div>
+<script>
+const T=new URLSearchParams(location.search).get('t')||sessionStorage.t;sessionStorage.t=T;history.replaceState(null,'','/');
+const api=(p,o={})=>fetch(p,{...o,headers:{'X-Token':T,'Content-Type':'application/json'}}).then(r=>r.json());
+let tab='copiar',O=[],D=[],lado='O',cur='',job=null,desde=0,timer=null;
+const OPC={copiar:[['todo','Copiar todo tipo de archivos','Por defecto solo fotos'],['hash','Verificar por contenido (SHA-256)','Más lento, más seguro'],['saltar_iguales','Saltar los que ya están con otro nombre','Mismo contenido en el destino'],['omitir','No renombrar si existe un fichero distinto','Por defecto se renombra, nunca se pisa'],['simular','Solo simular','No toca nada, cuenta lo que haría'],['mover','Mover: borrar del origen tras verificar','Solo borra si TODOS los destinos están verificados','peligro']],
+duplicados:[['todo','Incluir vídeos, documentos y otros',''],['completo','Hashear todo (sin criba por tamaño)','Más lento'],['vacios','Incluir ficheros vacíos','Se ignoran por defecto']],
+espejo:[['simular','Solo simular','Recomendado la primera vez'],['contenido','Comparar por contenido','Por defecto tamaño y fecha'],['borrar_sobrantes','Quitar del destino lo que ya no está en el origen','Va a una cuarentena reversible','peligro'],['papelera','…y enviarlo a la papelera del sistema','Solo con la opción anterior','peligro']]};
+const TITO={copiar:'Carpetas de origen',duplicados:'Carpetas a analizar',espejo:'Carpeta de origen (la que manda)'};
+function draw(){document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==tab));
+ document.getElementById('tO').textContent=TITO[tab];document.getElementById('cD').style.display=tab=='duplicados'?'none':'';
+ document.getElementById('pat').style.display=tab=='copiar'?'':'none';
+ document.getElementById('opts').innerHTML=OPC[tab].map(([k,t,s,p])=>`<label class="o ${p||''}"><input type="checkbox" id="f_${k}" ${k=='simular'&&tab=='espejo'?'checked':''} onchange="av()"><div><span>${t}</span><small>${s}</small></div></label>`).join('');
+ lista('O');lista('D');av();document.getElementById('grupos').innerHTML='';}
+function lista(w){const a=w=='O'?O:D;document.getElementById('l'+w).innerHTML=a.map((p,i)=>`<div class="row"><div class="p" title="${p}">${p}</div><button class="mini" onclick="quitar('${w}',${i})">Quitar</button></div>`).join('')||'<div style="color:var(--tx2)">Ninguna todavía</div>'}
+function quitar(w,i){(w=='O'?O:D).splice(i,1);lista(w)}
+const f=k=>{const e=document.getElementById('f_'+k);return !!e&&e.checked};
+function av(){const a=document.getElementById('aviso');let m='';
+ if(tab=='copiar'&&f('mover')&&!f('simular'))m='⚠ Modo mover: se borrará cada fichero del origen, pero solo después de comprobar que la copia es idéntica en todos los destinos.';
+ if(tab=='espejo'&&f('borrar_sobrantes')&&!f('simular'))m='⚠ Lo que sobre en el destino se moverá a una cuarentena (o a la papelera). Se omite si hubo errores o si el origen está vacío.';
+ a.style.display=m?'block':'none';a.textContent=m}
+document.getElementById('tabs').onclick=e=>{if(e.target.dataset.t&&!job){tab=e.target.dataset.t;draw()}};
+function elegir(w){lado=w;ir('')}
+async function ir(p){const r=await api('/api/dir?path='+encodeURIComponent(p));cur=r.path;document.getElementById('dlg').classList.add('on');
+ document.getElementById('dp').textContent=cur||'Este equipo';const sep=cur.includes('\\')?'\\':'/';
+ let h='';if(r.padre!==null&&cur)h+=`<div data-p="${r.padre}">⬆ Subir</div>`;
+ if(r.casa&&!cur)h+=`<div data-p="${r.casa}">🏠 ${r.casa}</div>`;
+ if(r.error)h+=`<div style="color:var(--err)">${r.error}</div>`;
+ h+=(r.dirs||[]).map(d=>`<div data-p="${r.absolutos?d:(cur.endsWith(sep)?cur+d:cur+sep+d)}">📁 ${d}</div>`).join('');
+ const dl=document.getElementById('dl');dl.innerHTML=h;dl.onclick=e=>{const p=e.target.dataset.p;if(p!==undefined)ir(p)};document.getElementById('dok').disabled=!cur}
+function cerrar(){document.getElementById('dlg').classList.remove('on')}
+function aceptar(){const a=lado=='O'?O:D;if(cur&&!a.includes(cur)){if(tab=='espejo'&&lado=='O')a.length=0;a.push(cur)}lista(lado);cerrar()}
+async function iniciar(){if(job)return;
+ const body={cmd:tab,origenes:O,destinos:D,patron:document.getElementById('patron').value};
+ for(const [k] of OPC[tab])body[k]=f(k);body.colision=body.omitir?'omitir':'renombrar';
+ if(tab=='copiar'&&body.mover&&!body.simular&&!confirm('Vas a MOVER ficheros: se borrarán del origen tras verificar la copia. ¿Continuar?'))return;
+ if(tab=='espejo'&&body.borrar_sobrantes&&!body.simular&&!confirm('Se quitarán del destino los ficheros que no estén en el origen (a cuarentena o papelera). ¿Continuar?'))return;
+ const r=await api('/api/run',{method:'POST',body:JSON.stringify(body)});if(!r.ok){document.getElementById('res').className='err';document.getElementById('res').textContent=r.error;return}
+ job=1;desde=0;document.getElementById('log').textContent='';document.getElementById('res').textContent='';document.getElementById('grupos').innerHTML='';
+ document.getElementById('go').disabled=true;document.getElementById('stop').disabled=false;document.getElementById('bar').classList.add('ind');
+ timer=setInterval(sondear,400)}
+async function sondear(){const r=await api('/api/job?desde='+desde);const L=document.getElementById('log');
+ if(r.log&&r.log.length){const b=L.scrollTop+L.clientHeight>=L.scrollHeight-20;L.textContent+=r.log.join('\n')+'\n';desde=r.total;if(b)L.scrollTop=L.scrollHeight}
+ if(r.hecho){clearInterval(timer);job=null;document.getElementById('go').disabled=false;document.getElementById('stop').disabled=true;document.getElementById('bar').classList.remove('ind');
+  const e=document.getElementById('res');e.className=r.errores?'err':'ok';e.textContent=(r.errores?'⚠ ':'✅ ')+r.resumen;
+  if(r.grupos)document.getElementById('grupos').innerHTML=r.grupos.map((g,i)=>`<div class="grp"><b>Grupo ${i+1} · ${g.files.length} ficheros · ${(g.size/1048576).toFixed(2)} MB cada uno</b><br>${g.files.map(x=>x.replace(/</g,'&lt;')).join('<br>')}</div>`).join('')||''}}
+function cancelar(){api('/api/cancel',{method:'POST',body:'{}'});document.getElementById('stop').disabled=true}
+function salir(){if(confirm('¿Cerrar el Organizador?'))api('/api/salir',{method:'POST',body:'{}'}).catch(()=>{}).finally(()=>document.body.innerHTML='<p style="padding:40px">Organizador cerrado. Ya puedes cerrar esta pestaña.</p>')}
+draw();
+</script></body></html>

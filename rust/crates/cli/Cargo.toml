@@ -10,3 +10,4 @@ path = "src/main.rs"
 
 [dependencies]
 organizador-core = { path = "../core" }
+organizador-web = { path = "../web" }

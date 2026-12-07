@@ -365,6 +365,7 @@ name = "organizador-cli"
 version = "0.1.0"
 dependencies = [
  "organizador-core",
+ "organizador-web",
 ]
 
 [[package]]
@@ -382,6 +383,14 @@ dependencies = [
  "thiserror",
  "trash",
  "walkdir",
+]
+
+[[package]]
+name = "organizador-web"
+version = "0.1.0"
+dependencies = [
+ "organizador-core",
+ "serde_json",
 ]
 
 [[package]]

@@ -15,6 +15,7 @@ USO
   organizador copiar     --origen DIR [--origen DIR2 ...] --destino DIR [--destino DIR2 ...] [opciones]
   organizador duplicados DIR [DIR2 ...] [opciones]
   organizador espejo     --origen DIR --destino DIR [--destino DIR2 ...] [opciones]
+  organizador gui        abre la interfaz gráfica (también al hacer doble clic sin argumentos)
   organizador version
 
 COPIAR (copia con verificación; por defecto solo fotos y NO borra nada del origen)
@@ -89,7 +90,7 @@ fn main() -> ExitCode {
     };
     let f = |n: &str| a.flags.iter().any(|x| x == n);
     for x in &a.flags {
-        let ok = ["todo", "mover", "hash", "saltar-iguales", "simular", "completo", "vacios", "borrar-sobrantes", "papelera", "contenido", "help"];
+        let ok = ["todo", "mover", "hash", "saltar-iguales", "simular", "completo", "vacios", "borrar-sobrantes", "papelera", "contenido", "help", "sin-navegador"];
         if !ok.contains(&x.as_str()) { eprintln!("Opción desconocida: --{x}\n\n{AYUDA}"); return ExitCode::from(2); }
     }
     match a.cmd.as_str() {
@@ -147,7 +148,11 @@ fn main() -> ExitCode {
             println!("Resumen: {} copiados, {} actualizados, {} borrados, {} iguales, {} errores.", r.copiados, r.actualizados, r.borrados, r.iguales, r.errores);
             if r.errores > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS }
         }
-        "" | "help" | "--help" | "-h" => { print!("{AYUDA}"); ExitCode::SUCCESS }
+        "" | "gui" | "interfaz" => {
+            if let Err(e) = organizador_web::servir(!f("sin-navegador")) { eprintln!("No se pudo arrancar la interfaz: {e}"); return ExitCode::from(1); }
+            ExitCode::SUCCESS
+        }
+        "help" | "--help" | "-h" => { print!("{AYUDA}"); ExitCode::SUCCESS }
         otro => { eprintln!("Comando desconocido: {otro}\n\n{AYUDA}"); ExitCode::from(2) }
     }
 }

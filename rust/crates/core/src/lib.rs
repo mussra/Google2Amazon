@@ -5,6 +5,7 @@ pub mod dup_rules;
 pub mod duplicates;
 pub mod filters;
 pub mod hashing;
+pub mod i18n;
 pub mod hash_cache;
 pub mod config;
 pub mod naming;

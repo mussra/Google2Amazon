@@ -9,6 +9,7 @@ través de callbacks, lo que permite probarlo o reutilizarlo sin Tk.
 from __future__ import annotations
 
 import concurrent.futures
+import hashlib
 import json
 import logging
 import os
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 from .constants import CHK_DUP, DICCIONARIO_EXTENSIONES
+from .filters import MaskFilter
 from .persistence import HashCache
 
 logger = logging.getLogger(__name__)
@@ -34,6 +36,14 @@ class DuplicateOptions:
     filtrar_por_tamano: bool = True
     max_hilos: int = 4
     exclusiones: list[str] = field(default_factory=list)
+    # Criba previa al hash. "tamano": solo se hashean ficheros que comparten
+    # tamaño con otro (y luego cabecera+cola); "completo": se hashea TODO
+    # (más lento, útil para auditar o si se desconfía del tamaño).
+    modo_criba: str = "tamano"
+    hash_parcial: bool = True  # en modo "tamano": pre-hash de primeros/últimos 64 KB
+    mascara_incluir: str = ""
+    mascara_excluir: str = ""
+    tamano_min_bytes: int = 1  # ignora ficheros menores (0 = incluir vacíos no, siempre >0)
 
 
 @dataclass
@@ -81,6 +91,7 @@ class DuplicateEngine:
                                      opts: DuplicateOptions) -> dict[str, list[str]]:
         archivos_por_unidad: dict[str, list[str]] = {}
         exclusiones = [e.lower() for e in opts.exclusiones if e]
+        mascara = MaskFilter(opts.mascara_incluir, opts.mascara_excluir)
 
         for ruta_base in rutas_origen:
             if not os.path.exists(ruta_base):
@@ -96,8 +107,10 @@ class DuplicateEngine:
                         ext = Path(ruta_completa).suffix.lower()
                         if not self._clasificar_extension(ext, opts):
                             continue
+                        if not mascara.acepta(nombre):
+                            continue
                         stat = os.stat(ruta_completa)
-                        if stat.st_size <= 0:
+                        if stat.st_size <= 0 or stat.st_size < opts.tamano_min_bytes:
                             continue
                         unidad = os.path.splitdrive(ruta_completa)[0] or "/"
                         archivos_por_unidad.setdefault(unidad, []).append(ruta_completa)
@@ -171,33 +184,108 @@ class DuplicateEngine:
         on_console("🔍 Analizando estructura de directorios y mapeando topología de discos...\n")
 
         archivos_por_unidad = self.agrupar_archivos_por_unidad(rutas_origen, opts)
-        unidades = list(archivos_por_unidad.keys())
-        hilos_reales = min(len(unidades), max(1, opts.max_hilos))
+        todos = [r for lista in archivos_por_unidad.values() for r in lista]
 
-        if hilos_reales == 0 or not archivos_por_unidad:
+        if not todos:
             on_console("❌ No se detectaron archivos legibles en los directorios indicados respetando los filtros activos.\n")
             return {}, {"ficheros": 0, "directorios": 0, "tiempo_ms": 0.0}
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=hilos_reales) as executor:
-            futuros = [
-                executor.submit(
-                    self._trabajador_de_unidad, f"Hilo {i + 1} ({unidad})",
-                    archivos_por_unidad[unidad], opts, on_thread_status,
-                )
-                for i, unidad in enumerate(unidades)
-            ]
-            concurrent.futures.wait(futuros)
+        # --- Criba por tamaño (configurable) --------------------------------
+        tamanos: dict[str, int] = {}
+        for ruta in todos:
+            try:
+                tamanos[ruta] = os.stat(ruta).st_size
+            except OSError:
+                continue
+        candidatos = list(tamanos)
+        total_inicial = len(candidatos)
+        if opts.modo_criba != "completo":
+            por_tam: dict[int, list[str]] = {}
+            for r in candidatos:
+                por_tam.setdefault(tamanos[r], []).append(r)
+            candidatos = [r for lst in por_tam.values() if len(lst) > 1 for r in lst]
+            on_console(f"🔎 Criba por tamaño: {len(candidatos)} de {total_inicial} ficheros "
+                       f"comparten tamaño con otro y se analizan.\n")
+            if opts.hash_parcial and candidatos:
+                candidatos = self._cribar_por_cabecera(candidatos, tamanos, on_thread_status)
+                on_console(f"🔎 Tras comparar cabecera y cola: {len(candidatos)} candidatos.\n")
+        else:
+            on_console(f"🔎 Modo completo: se calcula el hash de los {total_inicial} ficheros.\n")
+
+        # --- Hash completo en paralelo (un trabajo por fichero) -------------
+        hilos = max(1, opts.max_hilos)
+        total = len(candidatos)
+        hechos = [0]
+
+        def trabajo(ruta: str) -> None:
+            if self._esta_cancelado():
+                return
+            try:
+                st = os.stat(ruta)
+                tamano, mtime = st.st_size, st.st_mtime
+                with self._lock:
+                    nodo = self._checkpoint_data.get(ruta)
+                    digest = nodo.get("hash") if nodo and nodo.get("size") == tamano \
+                        and nodo.get("mtime") == mtime else None
+                if not digest:
+                    digest = self.hash_cache._compute_hash(Path(ruta), 1024 * 1024, self._esta_cancelado)
+                    if not digest:
+                        return
+                with self._lock:
+                    self._checkpoint_data[ruta] = {"size": tamano, "mtime": mtime, "hash": digest}
+                    self._registrar_en_resultados(ruta, tamano, digest, opts)
+            except OSError as exc:
+                logger.debug("Error analizando %s: %s", ruta, exc)
+            finally:
+                with self._lock:
+                    hechos[0] += 1
+                    n = hechos[0]
+                if n % 25 == 0 or n == total:
+                    on_thread_status("Hash", f"[{int(100 * n / max(1, total))}%] {n}/{total}: {os.path.basename(ruta)}")
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=hilos) as executor:
+            list(executor.map(trabajo, candidatos))
+        on_thread_status("Hash", "✅ Finalizado." if not self._esta_cancelado() else "🛑 Operación detenida por usuario.")
 
         if not self._esta_cancelado():
             self._guardar_checkpoint()
 
         duplicados = {k: v for k, v in self._mapa_resultados.items() if len(v) > 1}
         metricas = {
-            "ficheros": sum(len(x) for x in archivos_por_unidad.values()),
-            "directorios": len(unidades),
+            "ficheros": total_inicial,
+            "directorios": len(archivos_por_unidad),
             "tiempo_ms": (time.time() - t_inicio) * 1000,
+            "hasheados": total,
         }
         return duplicados, metricas
+
+    def _cribar_por_cabecera(self, candidatos: list[str], tamanos: dict[str, int],
+                             on_thread_status: ThreadStatusCallback) -> list[str]:
+        """Agrupa por (tamaño, hash de primeros y últimos 64 KB) y descarta
+        los ficheros que ya son únicos: evita leer enteros los grandes."""
+        bloque = 65536
+
+        def parcial(ruta: str):
+            try:
+                h = hashlib.md5()
+                with open(ruta, "rb") as f:
+                    h.update(f.read(bloque))
+                    tam = tamanos[ruta]
+                    if tam > 2 * bloque:
+                        f.seek(tam - bloque)
+                        h.update(f.read(bloque))
+                return ruta, h.hexdigest()
+            except OSError:
+                return ruta, None
+
+        grupos: dict[tuple, list[str]] = {}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+            for ruta, dig in ex.map(parcial, candidatos):
+                if self._esta_cancelado():
+                    break
+                if dig is not None:
+                    grupos.setdefault((tamanos[ruta], dig), []).append(ruta)
+        return [r for lst in grupos.values() if len(lst) > 1 for r in lst]
 
     def eliminar(self, ruta_abs: str, metodo: str) -> int:
         """Elimina (o envía a la papelera) un archivo. Devuelve el

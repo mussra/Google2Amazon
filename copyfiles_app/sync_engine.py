@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Callable
 
 from .constants import CHK_SINCRO, DICCIONARIO_EXTENSIONES
+from .filters import MaskFilter
 from .models import AppConfig
 from .persistence import HistoryManager
 
@@ -53,6 +54,9 @@ class SyncEngine:
         self.on_progress = on_progress
         self.history = history or HistoryManager()
         self.checkpoint_path = checkpoint_path
+        self.mascara = MaskFilter(config.mascara_incluir, config.mascara_excluir)
+        self.destinos_extra = [Path(l.strip()).resolve()
+                               for l in (config.destinos_extra or "").splitlines() if l.strip()]
 
         self.activo = False
         self._completados: set[str] = set()
@@ -100,6 +104,8 @@ class SyncEngine:
     # Filtros
     # ------------------------------------------------------------------
     def _pasa_filtros(self, archivo: Path) -> bool:
+        if not self.mascara.acepta(archivo.name):
+            return False
         if self.cfg.regex_excluir:
             try:
                 if re.search(self.cfg.regex_excluir, archivo.name):
@@ -224,6 +230,63 @@ class SyncEngine:
         else:
             shutil.copy2(origen_path, destino_path)
 
+    def _identicos(self, a: Path, b: Path, modo: str = "hash") -> bool:
+        try:
+            if a.stat().st_size != b.stat().st_size:
+                return False
+            return modo != "hash" or _sha256(a) == _sha256(b)
+        except OSError:
+            return False
+
+    def _verificar_copia(self, origen: Path, destino: Path) -> None:
+        modo = "hash" if self.cfg.verificar_copia == "hash" else "tamano"
+        if not self._identicos(origen, destino, modo):
+            raise OSError(f"Verificación fallida ({modo}) en {destino}")
+
+    def validar_destinos(self) -> str | None:
+        """Mensaje de error si la configuración de destinos es peligrosa."""
+        todos = [self.destino] + self.destinos_extra
+        if len(set(todos)) != len(todos):
+            return "Hay carpetas destino repetidas."
+        for d in todos:
+            if d == self.origen or self.origen in d.parents or d in self.origen.parents:
+                return f"El destino {d} no puede contener ni estar dentro del origen."
+        return None
+
+    def _copiar_a_extras(self, archivo: Path, ruta_destino: Path) -> list[Path]:
+        """Copia (con verificación) a los destinos adicionales, con la misma
+        ruta relativa que en el principal. Lanza OSError si alguno falla."""
+        creadas = []
+        rel = ruta_destino.relative_to(self.destino)
+        for extra in self.destinos_extra:
+            destino_x = extra / rel
+            destino_x.parent.mkdir(parents=True, exist_ok=True)
+            if destino_x.exists():
+                if self._identicos(archivo, destino_x, "hash"):
+                    creadas.append(destino_x)
+                    continue
+                n = 1
+                while destino_x.exists():
+                    destino_x = destino_x.with_name(f"{ruta_destino.stem}_{n}{ruta_destino.suffix}")
+                    n += 1
+            ultimo: OSError | None = None
+            for _ in range(2):
+                try:
+                    self._copiar_con_seguridad(archivo, destino_x)
+                    self._verificar_copia(archivo, destino_x)
+                    ultimo = None
+                    break
+                except OSError as exc:
+                    ultimo = exc
+            if ultimo:
+                try:
+                    destino_x.unlink()
+                except OSError:
+                    pass
+                raise OSError(f"Destino adicional {extra}: {ultimo}")
+            creadas.append(destino_x)
+        return creadas
+
     # ------------------------------------------------------------------
     # Ciclo de vida
     # ------------------------------------------------------------------
@@ -234,6 +297,10 @@ class SyncEngine:
                     f"🔄 Reanudando sesión activa precargada ({len(self._completados)} procesados históricos)",
                     "info",
                 )
+            error = self.validar_destinos()
+            if error:
+                self.on_log(f"❌ {error}", "error")
+                return
             self._escanear_origen()
             if self.activo:
                 self.limpiar_checkpoint()
@@ -283,10 +350,13 @@ class SyncEngine:
             if "/" in nombre_evaluado:
                 partes = nombre_evaluado.split("/")
                 carpeta_destino = self.destino / "/".join(partes[:-1])
-                patron_solo_archivo = partes[-1]
+                # El patrón del fichero se toma SIN resolver: antes se usaba el
+                # ya resuelto con secuencial=1, así que el contador nunca se
+                # aplicaba y todos los ficheros salían como ..._0001.
+                patron_solo_archivo = patron_global.split("/")[-1]
             else:
                 carpeta_destino = self.destino
-                patron_solo_archivo = nombre_evaluado
+                patron_solo_archivo = patron_global
 
             if not self.cfg.dry_run:
                 carpeta_destino.mkdir(parents=True, exist_ok=True)
@@ -298,7 +368,9 @@ class SyncEngine:
             )
 
             ruta_destino = carpeta_destino / f"{nuevo_nombre_stem}{ext}"
-            if ruta_destino.exists() and not self.cfg.dry_run:
+            ya_copiado = (ruta_destino.exists() and not self.cfg.dry_run
+                          and self._identicos(archivo, ruta_destino, "hash"))
+            if ruta_destino.exists() and not self.cfg.dry_run and not ya_copiado:
                 if self.cfg.colision == "omitir":
                     self.on_log(f"⏭️ OMITIDO: {archivo.name}", "info")
                     self._registrar_checkpoint(abs_path_str)
@@ -310,14 +382,20 @@ class SyncEngine:
                     ruta_destino = carpeta_destino / f"{nuevo_nombre_stem}_{base_ts}_{n_extra}{ext}"
                     n_extra += 1
 
-            self._copiar_con_seguridad(archivo, ruta_destino)
+            if not ya_copiado:  # idéntico ya presente: reintento idempotente
+                self._copiar_con_seguridad(archivo, ruta_destino)
             tamano = archivo.stat().st_size
+            copias_extra: list[Path] = []
             if not self.cfg.dry_run:
+                self._verificar_copia(archivo, ruta_destino)
                 self._avanzar_secuencial(carpeta_destino, patron_global, ext, archivo)
+                if self.destinos_extra:
+                    copias_extra = self._copiar_a_extras(archivo, ruta_destino)
 
             if self.cfg.modo_mover and not self.cfg.dry_run:
-                # Nunca borrar el origen sin comprobar que la copia es idéntica.
-                if ruta_destino.stat().st_size != tamano or _sha256(ruta_destino) != _sha256(archivo):
+                # Nunca borrar el origen sin comprobar que TODAS las copias son idénticas.
+                destinos = [ruta_destino] + copias_extra
+                if not all(d.exists() and self._identicos(archivo, d, "hash") for d in destinos):
                     raise OSError("Verificación fallida: el origen NO se borra")
                 os.unlink(archivo)
 

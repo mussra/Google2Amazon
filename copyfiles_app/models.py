@@ -44,6 +44,18 @@ class AppConfig:
     filtro_tamano_min: str = ""
     filtro_tamano_max: str = ""
 
+    # Motor reforzado
+    destinos_extra: str = ""            # más carpetas destino, una por línea (copia múltiple)
+    verificar_copia: str = "tamano"     # "tamano" | "hash" (SHA-256 origen vs destino)
+    mascara_incluir: str = ""           # globs separados por ';' (vacío = todo)
+    mascara_excluir: str = ""
+    dup_modo_criba: str = "tamano"      # "tamano" | "completo" (hashear todo)
+    dup_hash_parcial: bool = True
+    dup_reglas: str = ""                # una regla por línea, ver dup_rules.py
+    dup_proteger_regex: str = ""
+    espejo_borrar_sobrantes: bool = False  # APAGADO por defecto
+    espejo_comparar: str = "tamano_fecha"  # "tamano_fecha" | "contenido"
+
     # Origen Android (ADB)
     android_roots: str = "/sdcard"  # una ruta del móvil por línea; /sdcard = todo
     android_hilos: int = 3

@@ -54,8 +54,17 @@ class MainActivity : Activity() {
         cx.addView(estado)
         val buscar = Ui.botonSecundario(c, "Buscar PC en la red")
         cx.addView(buscar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(c, 12) })
-        val (fHost, host) = Ui.campo(c, "Dirección del PC (IP:puerto)", p.getString("host", "") ?: "", mono = true)
-        val (fTok, token) = Ui.campo(c, "Clave de acceso", p.getString("token", "") ?: "", secreto = true)
+        val ayuda = Ui.texto(c, "Comprueba que el receptor está abierto en el PC y que el móvil está en el mismo WiFi (no en la red de invitados). " +
+            "En Windows, permite Python en redes privadas (puertos UDP 8766 y TCP 8765). Si el router tiene " +
+            "\"aislamiento de clientes\", desactívalo. Mientras tanto puedes escribir la dirección a mano.", 13f, Ui.TEXTO2)
+            .apply { visibility = android.view.View.GONE; setPadding(0, Ui.dp(c, 8), 0, 0) }
+        val enlaceAyuda = Ui.texto(c, "¿No aparece?", 13f, Ui.ACENTO).apply {
+            setPadding(0, Ui.dp(c, 10), 0, Ui.dp(c, 4)); visibility = android.view.View.GONE
+            setOnClickListener { ayuda.visibility = if (ayuda.visibility == android.view.View.GONE) android.view.View.VISIBLE else android.view.View.GONE }
+        }
+        cx.addView(enlaceAyuda); cx.addView(ayuda)
+        val (fHost, host) = Ui.campo(c, "Dirección del PC (IP:puerto)", p.getString("host", "") ?: "", mono = true, pista = "192.168.1.20:8765")
+        val (fTok, token) = Ui.campo(c, "Clave de acceso", p.getString("token", "") ?: "", secreto = true, pista = "mínimo 8 caracteres")
         val (fDisp, disp) = Ui.campo(c, "Nombre de este móvil", p.getString("disp", Build.MODEL) ?: Build.MODEL)
         cx.addView(fHost); cx.addView(fTok); cx.addView(fDisp)
         col.addView(cx)
@@ -70,6 +79,27 @@ class MainActivity : Activity() {
 
         boton = Ui.botonPrimario(c, "Copiar ahora")
         col.addView(boton, LinearLayout.LayoutParams(-1, -2))
+        val motivo = Ui.texto(c, "", 12f, Ui.TEXTO2).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(c, 8), 0, 0) }
+        col.addView(motivo, LinearLayout.LayoutParams(-1, -2))
+        fun validar() {
+            if (up != null) return
+            val falta = when {
+                host.text.isBlank() -> "Falta la dirección del PC"
+                token.text.trim().length < 8 -> "La clave debe tener al menos 8 caracteres"
+                else -> ""
+            }
+            motivo.text = falta
+            boton.isEnabled = falta.isEmpty()
+            if (falta.isEmpty()) Ui.estiloPrimarioNormal(boton, c)
+            else { boton.setTextColor(Ui.DESHAB_TX); boton.background = Ui.forma(c, Ui.DESHAB_BG, null, 14) }
+        }
+        val vigila = object : android.text.TextWatcher {
+            override fun afterTextChanged(e: android.text.Editable?) = validar()
+            override fun beforeTextChanged(a: CharSequence?, b: Int, c2: Int, d: Int) {}
+            override fun onTextChanged(a: CharSequence?, b: Int, c2: Int, d: Int) {}
+        }
+        host.addTextChangedListener(vigila); token.addTextChangedListener(vigila)
+        validar()
         bar = Ui.barra(c).apply { visibility = android.view.View.INVISIBLE }
         col.addView(bar, LinearLayout.LayoutParams(-1, Ui.dp(c, 8)).apply { topMargin = Ui.dp(c, 12) })
 
@@ -86,8 +116,8 @@ class MainActivity : Activity() {
         setContentView(raiz)
 
         if (host.text.isNotBlank()) estado.text = "Último PC: ${host.text}"
-        buscar.setOnClickListener { buscarPc(host, buscar) }
-        if (host.text.isBlank()) buscarPc(host, buscar)
+        buscar.setOnClickListener { buscarPc(host, buscar, enlaceAyuda) }
+        if (host.text.isBlank()) buscarPc(host, buscar, enlaceAyuda)
 
         boton.setOnClickListener {
             if (up != null) { up?.cancelado = true; return@setOnClickListener }
@@ -107,7 +137,7 @@ class MainActivity : Activity() {
                     if (!u.ping()) escribir("❌ El receptor no responde o la clave es incorrecta.") else u.ejecutar(dir)
                 } catch (e: Exception) { escribir("❌ ${e.javaClass.simpleName}: ${e.message}") }
                 runOnUiThread {
-                    up = null; boton.text = "Copiar ahora"; Ui.estiloPrimarioNormal(boton, c)
+                    up = null; boton.text = "Copiar ahora"; validar()
                     estado.text = "Terminado: ${u.enviados} enviados, ${u.iguales} ya estaban, ${u.errores} errores"
                     estado.setTextColor(if (u.errores == 0) Ui.OK else Ui.AVISO)
                 }
@@ -127,7 +157,7 @@ class MainActivity : Activity() {
         } catch (e: Exception) { null }
     }
 
-    private fun buscarPc(host: EditText, btn: Button) {
+    private fun buscarPc(host: EditText, btn: Button, enlaceAyuda: TextView) {
         Ui.deshabilitar(btn, this, true); btn.text = "Buscando..."
         estado.setTextColor(Ui.TEXTO2); estado.text = "Buscando receptores en la red..."
         Thread {
@@ -137,18 +167,20 @@ class MainActivity : Activity() {
                 Ui.deshabilitar(btn, this, false); btn.text = "Buscar PC en la red"
                 when {
                     r.isEmpty() -> {
-                        estado.setTextColor(Ui.AVISO); estado.text = "No se encontró ningún PC"
-                        escribir("No se encontró ningún receptor. Comprueba que está abierto en el PC, que el móvil está en el mismo WiFi y que el firewall permite Python (UDP 8766). Puedes escribir la dirección a mano.")
+                        estado.setTextColor(Ui.AVISO); estado.text = "No se encontró ningún PC. Abre el receptor en el PC."
+                        enlaceAyuda.visibility = android.view.View.VISIBLE
+                        escribir("⚠ Búsqueda sin resultados.")
                     }
-                    r.size == 1 -> elegido(host, r[0])
+                    r.size == 1 -> elegido(host, r[0], enlaceAyuda)
                     else -> android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Elige el PC")
-                        .setItems(r.map { it.toString() }.toTypedArray()) { _, i -> elegido(host, r[i]) }.show()
+                        .setItems(r.map { it.toString() }.toTypedArray()) { _, i -> elegido(host, r[i], enlaceAyuda) }.show()
                 }
             }
         }.start()
     }
 
-    private fun elegido(host: EditText, r: Receptor) {
+    private fun elegido(host: EditText, r: Receptor, enlaceAyuda: TextView) {
+        enlaceAyuda.visibility = android.view.View.GONE
         host.setText(r.hostPuerto)
         estado.setTextColor(Ui.OK); estado.text = "PC encontrado: ${r.nombre}"
         escribir("Encontrado: $r")

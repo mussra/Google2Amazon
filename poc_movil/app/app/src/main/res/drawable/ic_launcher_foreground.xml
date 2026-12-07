@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- flecha hacia arriba -->
+    <path android:fillColor="#6FA8FF"
+        android:pathData="M54,30 L68,46 L59,46 L59,64 L49,64 L49,46 L40,46 Z" />
+    <!-- bandeja (destino) -->
+    <path android:fillColor="#6FA8FF"
+        android:pathData="M36,70 L72,70 L72,77 L36,77 Z" />
+</vector>

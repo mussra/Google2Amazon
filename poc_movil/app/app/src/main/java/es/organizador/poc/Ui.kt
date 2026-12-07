@@ -54,9 +54,9 @@ object Ui {
         return l
     }
 
-    fun campo(c: Context, etiqueta: String, valor: String, secreto: Boolean = false, mono: Boolean = false): Pair<LinearLayout, EditText> {
+    fun campo(c: Context, etiqueta: String, valor: String, secreto: Boolean = false, mono: Boolean = false, pista: String = ""): Pair<LinearLayout, EditText> {
         val et = EditText(c).apply {
-            setText(valor); setSingleLine(); textSize = 15f
+            setText(valor); hint = pista; setSingleLine(); textSize = 15f
             setTextColor(TEXTO); setHintTextColor(HINT)
             background = forma(c, FONDO, BORDE, 10)
             setPadding(dp(c, 12), dp(c, 12), dp(c, 12), dp(c, 12))

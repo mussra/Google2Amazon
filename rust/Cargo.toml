@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core"]
+members = ["crates/core", "crates/cli"]
 # Fase 3: añadir "crates/cli" y "src-tauri" (ver ARQUITECTURA.md)
 
 [profile.release]

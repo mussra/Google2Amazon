@@ -1,0 +1,12 @@
+[package]
+name = "organizador-cli"
+version = "0.1.0"
+edition = "2021"
+description = "Organizador Inteligente (Rust): copia verificada, duplicados y espejo desde consola"
+
+[[bin]]
+name = "organizador"
+path = "src/main.rs"
+
+[dependencies]
+organizador-core = { path = "../core" }

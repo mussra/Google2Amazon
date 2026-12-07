@@ -28,7 +28,7 @@ object Prueba {
         val casos = listOf(
             "texto.txt" to "Prueba $semilla\nHola, línea con acentos y ñ.\n".toByteArray(),
             "vacio.dat" to ByteArray(0),
-            "un byte.bin" to byteArrayOf(0x7f),
+            "un byte.bin" to byteArrayOf((semilla % 251).toInt().toByte()),
             "fotos/IMG_0001.jpg" to bytes(180_000),
             "fotos/IMG_0002.jpg" to bytes(2_400_000),
             "fotos/verano 2026/ñandú (1).png" to bytes(65_536),
@@ -69,7 +69,11 @@ object Prueba {
         log("2/5 Enviando al PC con el flujo normal...")
         val u1 = Uploader(base, token, disp, silencioso, progreso)
         u1.ejecutar(dir)
-        if (u1.enviados != total) fallos.add("Envío: se esperaban $total enviados y fueron ${u1.enviados}")
+        // En repeticiones el PC ya tiene los ficheros de contenido fijo (el vacío, y a veces el de un byte):
+        // pueden contar como "ya estaban", pero nunca uno de los aleatorios.
+        val fijos = esp.count { it.size <= 1L }
+        if (u1.enviados + u1.iguales != total || u1.iguales > fijos)
+            fallos.add("Envío: se esperaban $total entre enviados y ya existentes (máx. $fijos ya existentes) y fueron ${u1.enviados} enviados y ${u1.iguales} ya estaban")
         if (u1.errores != 0) fallos.add("Envío: ${u1.errores} ficheros con error")
 
         // 3. validación móvil <-> PC: el PC recalcula el hash de lo guardado

@@ -231,6 +231,43 @@ class Config(unittest.TestCase):
         self.assertNotIn("ave12345", self.R.enmascarar("clave12345"))
 
 
+class CierreDelCliente(Base):
+    def _reset(self, parcial):
+        import socket, struct, io, contextlib, time
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            c = socket.create_connection(("127.0.0.1", self.port))
+            if parcial:
+                c.sendall(b"PUT /api/v1/file?path=a.bin&size=1000&sha256=" + b"0" * 64 +
+                          b" HTTP/1.1\r\nX-Token: " + TOK.encode() + b"\r\nX-Device: PixelA\r\nContent-Length: 1000\r\n\r\nabc")
+            time.sleep(0.2)
+            c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            c.close()  # RST, como un móvil que se va de golpe
+            time.sleep(0.5)
+        return buf.getvalue()
+
+    def test_reset_en_conexion_inactiva_sin_traceback(self):
+        out = self._reset(False)
+        self.assertNotIn("Traceback", out)
+        self.assertEqual(self.put("ok.txt", b"hola")[0], 200)  # sigue sirviendo
+
+    def test_reset_a_mitad_de_subida_sin_traceback_ni_fichero(self):
+        out = self._reset(True)
+        self.assertNotIn("Traceback", out)
+        self.assertFalse(self.dest("a.bin").exists())
+        self.assertEqual(self.put("ok.txt", b"hola")[0], 200)
+
+    def test_error_inesperado_si_muestra_traceback(self):
+        import io, contextlib
+        buf = io.StringIO()
+        try:
+            raise ValueError("fallo raro")
+        except ValueError:
+            with contextlib.redirect_stderr(buf):
+                self.srv.handle_error(None, ("1.2.3.4", 1))
+        self.assertIn("Traceback", buf.getvalue())
+
+
 class Descubrimiento(unittest.TestCase):
     def test_responde_a_consulta_y_no_a_otra_cosa(self):
         import socket

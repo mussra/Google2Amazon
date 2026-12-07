@@ -211,12 +211,12 @@ class MainActivity : Activity() {
         estado.setTextColor(Ui.TEXTO2); estado.text = "Buscando receptores en la red..."
         Thread {
             val destinos = listOfNotNull("255.255.255.255", difusionSubred())
-            val r = try { Discovery.buscar(destinos = destinos) } catch (e: Exception) { emptyList() }
+            val r = try { Discovery.buscar(destinos = destinos, alRonda = { n -> if (n > 1) runOnUiThread { estado.text = "Buscando receptores en la red... (intento $n de ${Discovery.RONDAS_MS.size})" } }) } catch (e: Exception) { emptyList() }
             runOnUiThread {
                 Ui.deshabilitar(btn, this, false); btn.text = "Buscar PC en la red"
                 when {
                     r.isEmpty() -> {
-                        estado.setTextColor(Ui.AVISO); estado.text = "No se encontró ningún PC. Abre el receptor en el PC."
+                        estado.setTextColor(Ui.AVISO); estado.text = "No se encontró ningún PC tras ${Discovery.RONDAS_MS.size} intentos. Comprueba que el PC está encendido, el receptor abierto y que el móvil usa la misma Wi-Fi."
                         enlaceAyuda.visibility = android.view.View.VISIBLE
                         escribir("⚠ Búsqueda sin resultados.")
                     }

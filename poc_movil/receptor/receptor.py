@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -274,9 +275,25 @@ def crear_handler(alm: Almacen):
     return H
 
 
+CIERRES_NORMALES = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError)
+
+
+class Servidor(ThreadingHTTPServer):
+    """Un cierre brusco del móvil (app cerrada, cambio de red, conexión inactiva) no es un
+    error del receptor: se registra una línea y no un traceback. Lo inesperado sí lo muestra."""
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, CIERRES_NORMALES):
+            self.cierres = getattr(self, "cierres", 0) + 1
+            print(f"[{time.strftime('%H:%M:%S')}] {client_address[0]}: conexión cerrada por el móvil", flush=True)
+            return
+        super().handle_error(request, client_address)
+
+
 def crear_servidor(destino: Path, token: str, host: str = "0.0.0.0", puerto: int = 8765):
     alm = Almacen(destino, token)
-    srv = ThreadingHTTPServer((host, puerto), crear_handler(alm))
+    srv = Servidor((host, puerto), crear_handler(alm))
     srv.daemon_threads = True
     srv.almacen = alm  # type: ignore[attr-defined]
     return srv

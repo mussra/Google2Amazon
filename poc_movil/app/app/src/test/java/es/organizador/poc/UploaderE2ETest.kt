@@ -27,7 +27,7 @@ class UploaderE2ETest {
         try {
             Thread.sleep(1500)
             val logs = mutableListOf<String>()
-            val hallados = Discovery.buscar(timeoutMs = 1500, destinos = listOf("127.0.0.1"), puertoUdp = udp)
+            val hallados = Discovery.buscar(rondasMs = listOf(800), destinos = listOf("127.0.0.1"), puertoUdp = udp)
             assertEquals(hallados.toString(), 1, hallados.size)
             assertEquals("127.0.0.1:$port", hallados[0].hostPuerto)
             val u = Uploader("http://127.0.0.1:$port", "secreto123", "PixelTest", { logs += it }, { _, _ -> })
@@ -61,6 +61,11 @@ class UploaderE2ETest {
             val inf = Prueba.ejecutar(base, "secreto123", "PixelTest", dir, { logs += it }, { _, _ -> }, semilla = 42)
             assertTrue(logs.joinToString("\n") + inf.fallos, inf.ok)
             assertEquals(14, inf.total)
+            // repetir la prueba contra el mismo PC (con datos de la anterior ya allí) también debe pasar
+            val inf2 = Prueba.ejecutar(base, "secreto123", "PixelTest", dir, { logs += it }, { _, _ -> }, semilla = 43)
+            assertTrue(logs.joinToString("\n") + inf2.fallos, inf2.ok)
+            val inf3 = Prueba.ejecutar(base, "secreto123", "PixelTest", dir, { logs += it }, { _, _ -> }, semilla = 43)
+            assertTrue("misma semilla, todo ya existe: debe fallar el envío esperado de aleatorios", !inf3.ok)
             // estado del PC: la prueba quedó registrada como correcta
             val estado = File(destino, "_receptor_estado.json").readText()
             assertTrue(estado, estado.contains("\"correcta\": true"))

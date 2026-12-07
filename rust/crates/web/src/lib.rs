@@ -2,17 +2,14 @@
 //! abre la página en el navegador. Todo usa el mismo núcleo que la consola.
 //! Seguridad: cada arranque genera un token aleatorio; sin él (y con otro `Host`) se rechaza
 //! cualquier petición, para que ninguna otra página abierta en el navegador pueda lanzar copias.
-use organizador_core::config::AppConfig;
-use organizador_core::duplicates::{buscar_duplicados_con_cache, DuplicateOptions, Modo};
-use organizador_core::hash_cache::HashCache;
-use organizador_core::mirror::{MirrorEngine, ModoBorrado, Opciones};
-use organizador_core::sync::{LogFn, SyncEngineMulti};
 use serde_json::{json, Value};
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+pub mod comandos;
+
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -199,116 +196,36 @@ fn listar(path: String) -> Value {
     json!({"path": path, "padre": padre, "dirs": dirs, "ficheros": nficheros})
 }
 
-fn lista(v: &Value, k: &str) -> Vec<String> {
-    v.get(k).and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|s| s.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default()
-}
-fn flag(v: &Value, k: &str) -> bool { v.get(k).and_then(|x| x.as_bool()).unwrap_or(false) }
-fn texto(v: &Value, k: &str) -> Option<String> { v.get(k).and_then(|x| x.as_str()).map(|s| s.to_string()).filter(|s| !s.is_empty()) }
-
+/// Lanza una tarea. Toda la interfaz (pestañas y consola) pasa por aquí con una lista de argumentos
+/// idéntica a la de la consola, así que hace exactamente lo mismo que el exe por comando.
 fn lanzar(st: &Arc<Estado>, v: Value) -> Value {
     {
         let g = st.trabajo.lock().unwrap();
         if let Some(t) = g.as_ref() { if !t.lock().unwrap().hecho { return json!({"ok": false, "error": "Ya hay una tarea en marcha."}); } }
     }
-    let cmd = texto(&v, "cmd").unwrap_or_default();
-    let origenes = lista(&v, "origenes");
-    let destinos = lista(&v, "destinos");
-    match cmd.as_str() {
-        "copiar" if origenes.is_empty() || destinos.is_empty() => return json!({"ok": false, "error": "Elige al menos una carpeta de origen y una de destino."}),
-        "duplicados" if origenes.is_empty() => return json!({"ok": false, "error": "Elige al menos una carpeta."}),
-        "espejo" if origenes.len() != 1 || destinos.is_empty() => return json!({"ok": false, "error": "El espejo necesita un origen y al menos un destino."}),
-        "copiar" | "duplicados" | "espejo" => {}
-        _ => return json!({"ok": false, "error": "Tarea desconocida."}),
+    let args: Vec<String> = if let Some(l) = v.get("linea").and_then(|x| x.as_str()) {
+        match comandos::dividir(l) { Ok(a) => a, Err(e) => return json!({"ok": false, "error": e}) }
+    } else {
+        v.get("args").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default()
+    };
+    match args.first().map(|s| s.as_str()) {
+        Some("copiar" | "duplicados" | "espejo" | "version" | "ayuda" | "help") => {}
+        _ => return json!({"ok": false, "error": "Comando no disponible aquí. Escribe «ayuda» para ver los comandos."}),
     }
     let t = Arc::new(Mutex::new(Trabajo::default()));
     st.bytes.store(0, Ordering::Relaxed);
     *st.trabajo.lock().unwrap() = Some(t.clone());
     let cancelar = t.lock().unwrap().cancelar.clone();
-    let bytes = st.bytes.clone();
     std::thread::spawn(move || {
         let t2 = t.clone();
-        let mk_log = move || -> LogFn {
-            let t3 = t2.clone();
-            Box::new(move |m, _n| {
-                let mut g = t3.lock().unwrap();
-                g.log.push(m.to_string());
-            })
-        };
-        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ejecutar(&cmd, &v, origenes, destinos, &mk_log, &cancelar, &bytes, &t)));
+        let sal: comandos::Salida = Arc::new(move |m, _| { t2.lock().unwrap().log.push(m.to_string()); });
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| comandos::ejecutar(&args, sal, cancelar)));
         let mut g = t.lock().unwrap();
-        if res.is_err() { g.resumen = "❌ La tarea terminó con un error interno.".into(); g.errores += 1; }
+        match res {
+            Ok(c) => { g.errores = if c == 0 { 0 } else { 1 }; g.resumen = if c == 0 { "Terminado.".into() } else { format!("Terminado con código de salida {c} (hubo errores o uso incorrecto).") }; }
+            Err(_) => { g.resumen = "❌ La tarea terminó con un error interno.".into(); g.errores = 1; }
+        }
         g.hecho = true;
     });
     json!({"ok": true})
-}
-
-fn ejecutar(cmd: &str, v: &Value, origenes: Vec<String>, destinos: Vec<String>, mk_log: &(dyn Fn() -> LogFn + Send + Sync),
-            cancelar: &Arc<AtomicBool>, bytes: &Arc<AtomicU64>, t: &Arc<Mutex<Trabajo>>) {
-    let fin = |resumen: String, errores: usize, grupos: Option<Value>| {
-        let mut g = t.lock().unwrap();
-        g.resumen = resumen; g.errores = errores; g.grupos = grupos;
-    };
-    match cmd {
-        "copiar" => {
-            let mut cfg = AppConfig::default();
-            cfg.origen = origenes[0].clone();
-            cfg.origenes_extra = origenes[1..].join("\n");
-            cfg.destino = destinos[0].clone();
-            cfg.destinos_extra = destinos[1..].join("\n");
-            cfg.patron_renombrado = texto(v, "patron").unwrap_or_else(|| "{nombre_origen}".into());
-            if flag(v, "todo") { cfg.chk_fotos = true; cfg.chk_videos = true; cfg.chk_docs = true; cfg.chk_otros = true; }
-            if flag(v, "mover") { cfg.modo_mover = true; }
-            if flag(v, "hash") { cfg.verificar_copia = "hash".into(); }
-            if flag(v, "saltar_iguales") { cfg.saltar_mismo_contenido = true; }
-            if flag(v, "simular") { cfg.dry_run = true; }
-            if texto(v, "colision").as_deref() == Some("omitir") { cfg.colision = "omitir".into(); }
-            let ck = std::env::temp_dir().join("organizador_gui_checkpoint.json");
-            let b = bytes.clone();
-            let mut eng = SyncEngineMulti::new(cfg, ck, mk_log, move || { let b = b.clone(); Box::new(move |n| { b.fetch_add(n, Ordering::Relaxed); }) });
-            let parar = vigilar(cancelar, eng.activo.clone());
-            let r = eng.iniciar();
-            parar.store(true, Ordering::Relaxed);
-            let aviso = if cancelar.load(Ordering::Relaxed) { " (cancelado)" } else { "" };
-            fin(format!("{} copiados, {} omitidos, {} errores{aviso}.", r.copiados, r.omitidos, r.errores), r.errores, None);
-        }
-        "duplicados" => {
-            let todo = flag(v, "todo");
-            let mut o = DuplicateOptions { incluir_otros: todo, incluir_videos: todo, incluir_docs: todo, ..Default::default() };
-            if flag(v, "completo") { o.modo_criba = Modo::Completo; }
-            if flag(v, "vacios") { o.incluir_vacios = true; }
-            let cache = HashCache::abrir(&std::env::temp_dir().join("organizador_gui_hashes.db"));
-            let t2 = t.clone();
-            let (grupos, m) = buscar_duplicados_con_cache(&origenes, &o, cancelar, &move |s| t2.lock().unwrap().log.push(s.to_string()), Some(&cache));
-            let mut liberable = 0u64;
-            let gj: Vec<Value> = grupos.iter().map(|g| { liberable += g[0].size * (g.len() as u64 - 1); json!({"size": g[0].size, "files": g.iter().map(|n| n.path.clone()).collect::<Vec<_>>()}) }).collect();
-            fin(format!("{} grupos de duplicados, {:.2} MB liberables, {} ficheros analizados. No se ha borrado nada.", grupos.len(), liberable as f64 / 1_048_576.0, m.ficheros), 0, Some(Value::Array(gj)));
-        }
-        "espejo" => {
-            let mut o = Opciones::default();
-            o.borrar_sobrantes = flag(v, "borrar_sobrantes");
-            if flag(v, "papelera") { o.modo_borrado = ModoBorrado::Papelera; }
-            if flag(v, "contenido") { o.comparar_contenido = true; }
-            let eng = MirrorEngine::new(&origenes[0], &destinos, mk_log(), o);
-            if let Some(e) = eng.validar() { fin(format!("❌ {e}"), 1, None); return; }
-            let parar = vigilar(cancelar, eng.activo.clone());
-            let r = eng.ejecutar(None, flag(v, "simular"));
-            parar.store(true, Ordering::Relaxed);
-            fin(format!("{} copiados, {} actualizados, {} borrados, {} iguales, {} errores.", r.copiados, r.actualizados, r.borrados, r.iguales, r.errores), r.errores, None);
-        }
-        _ => {}
-    }
-}
-
-/// Hilo que pasa la orden de cancelar al motor (que usa su propio indicador `activo`).
-/// Devuelve el indicador con el que se le avisa de que ya terminó.
-fn vigilar(cancelar: &Arc<AtomicBool>, activo: Arc<AtomicBool>) -> Arc<AtomicBool> {
-    let parar = Arc::new(AtomicBool::new(false));
-    let (p2, c2) = (parar.clone(), cancelar.clone());
-    std::thread::spawn(move || {
-        while !p2.load(Ordering::Relaxed) {
-            if c2.load(Ordering::Relaxed) { activo.store(false, Ordering::Relaxed); break; }
-            std::thread::sleep(std::time::Duration::from_millis(150));
-        }
-    });
-    parar
 }

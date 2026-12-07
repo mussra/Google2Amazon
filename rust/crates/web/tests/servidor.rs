@@ -43,29 +43,66 @@ fn copia_y_duplicados_por_la_api() {
     std::fs::write(o.join("a.jpg"), vec![7u8; 5000]).unwrap();
     std::fs::write(o.join("b.jpg"), vec![7u8; 5000]).unwrap();
     let (p, t) = organizador_web::iniciar().unwrap();
-    let body = serde_json::json!({"cmd":"copiar","origenes":[o.to_str().unwrap()],"destinos":[d.to_str().unwrap()],"hash":true});
+    let body = serde_json::json!({"args":["copiar","--origen",o.to_str().unwrap(),"--destino",d.to_str().unwrap(),"--hash"]});
     let (c, r) = http(p, "POST", "/api/run", None, Some(&t), &body.to_string());
     assert_eq!(c, 200); assert!(r.contains("\"ok\":true"), "{r}");
     let v = esperar(p, &t);
     assert_eq!(v["errores"], 0, "{v}");
     assert!(d.join("a.jpg").exists() && d.join("b.jpg").exists());
     assert_eq!(std::fs::read(o.join("a.jpg")).unwrap().len(), 5000, "el origen no se toca");
-    let body = serde_json::json!({"cmd":"duplicados","origenes":[o.to_str().unwrap()]});
+    let body = serde_json::json!({"args":["duplicados",o.to_str().unwrap()]});
     http(p, "POST", "/api/run", None, Some(&t), &body.to_string());
     let v = esperar(p, &t);
-    assert_eq!(v["grupos"].as_array().unwrap().len(), 1, "{v}");
+    assert!(v["log"].to_string().contains("Grupo 1 (2 ficheros"), "{v}");
     assert!(o.join("a.jpg").exists() && o.join("b.jpg").exists(), "duplicados no borra");
 }
 
 #[test]
-fn valida_parametros_y_una_tarea_a_la_vez() {
+fn valida_parametros_y_solo_comandos_del_organizador() {
     let (p, t) = organizador_web::iniciar().unwrap();
-    let (_, r) = http(p, "POST", "/api/run", None, Some(&t), r#"{"cmd":"copiar","origenes":[],"destinos":[]}"#);
-    assert!(r.contains("\"ok\":false"), "{r}");
-    let (_, r) = http(p, "POST", "/api/run", None, Some(&t), r#"{"cmd":"formatear"}"#);
-    assert!(r.contains("\"ok\":false"), "{r}");
-    let (_, r) = http(p, "POST", "/api/run", None, Some(&t), r#"{"cmd":"espejo","origenes":["a","b"],"destinos":["c"]}"#);
-    assert!(r.contains("\"ok\":false"), "{r}");
+    // comando desconocido o ajeno: se rechaza sin ejecutar nada
+    for cuerpo in [r#"{"args":["formatear"]}"#, r#"{"linea":"cmd /c dir"}"#, r#"{"args":[]}"#, r#"{"linea":"gui"}"#] {
+        let (_, r) = http(p, "POST", "/api/run", None, Some(&t), cuerpo);
+        assert!(r.contains("\"ok\":false"), "{cuerpo} -> {r}");
+    }
+    // uso incorrecto: la tarea termina con error y sin tocar nada
+    let (_, r) = http(p, "POST", "/api/run", None, Some(&t), r#"{"args":["copiar"]}"#);
+    assert!(r.contains("\"ok\":true"), "{r}");
+    let v = esperar(p, &t);
+    assert_eq!(v["errores"], 1, "{v}");
+    let (_, r) = http(p, "POST", "/api/run", None, Some(&t), r#"{"args":["espejo","--origen","a","--origen","b","--destino","c"]}"#);
+    assert!(r.contains("\"ok\":true"));
+    assert_eq!(esperar(p, &t)["errores"], 1);
+}
+
+#[test]
+fn consola_acepta_linea_con_comillas_y_rutas_con_espacios() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (o, d) = (tmp.path().join("mis fotos"), tmp.path().join("copia final"));
+    std::fs::create_dir_all(&o).unwrap();
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(o.join("a.jpg"), vec![1u8; 100]).unwrap();
+    let (p, t) = organizador_web::iniciar().unwrap();
+    let linea = format!("copiar --origen \"{}\" --destino \"{}\" --simular", o.display(), d.display());
+    let (_, r) = http(p, "POST", "/api/run", None, Some(&t), &serde_json::json!({"linea": linea}).to_string());
+    assert!(r.contains("\"ok\":true"), "{r}");
+    let v = esperar(p, &t);
+    assert_eq!(v["errores"], 0, "{v}");
+    assert!(!d.join("a.jpg").exists(), "--simular no copia");
+    let (_, r) = http(p, "POST", "/api/run", None, Some(&t), &serde_json::json!({"linea": "version"}).to_string());
+    assert!(r.contains("true"));
+    assert!(esperar(p, &t)["log"].to_string().contains("organizador"));
+}
+
+#[test]
+fn dividir_lineas() {
+    use organizador_web::comandos::{dividir, es_destructivo};
+    assert_eq!(dividir(r#"copiar --origen "C:\mis fotos" --hash"#).unwrap(), ["copiar", "--origen", r"C:\mis fotos", "--hash"]);
+    assert_eq!(dividir(r#"a "" b"#).unwrap(), ["a", "", "b"]);
+    assert!(dividir(r#"a "b"#).is_err());
+    assert!(es_destructivo(&dividir("copiar --mover").unwrap()));
+    assert!(!es_destructivo(&dividir("copiar --mover --simular").unwrap()));
+    assert!(!es_destructivo(&dividir("copiar --hash").unwrap()));
 }
 
 #[test]

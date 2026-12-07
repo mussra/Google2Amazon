@@ -31,13 +31,14 @@ input[type=text]{width:100%;font:inherit;color:var(--tx);background:#0f131b;bord
 .aviso{border:1px solid var(--warn);color:var(--warn);border-radius:8px;padding:8px 12px;margin-bottom:12px;display:none}
 </style></head><body>
 <header><h1>🗂️ Organizador Inteligente</h1><span class="sp"></span><span style="color:var(--tx2)" id="ver">v19 · núcleo Rust</span><button onclick="salir()">Salir</button></header>
-<nav id="tabs"><button data-t="copiar" class="on">Copiar</button><button data-t="duplicados">Duplicados</button><button data-t="espejo">Espejo</button></nav>
+<nav id="tabs"><button data-t="copiar" class="on">Copiar</button><button data-t="duplicados">Duplicados</button><button data-t="espejo">Espejo</button><button data-t="consola">Consola</button></nav>
 <main>
 <div class="card" id="cO"><h3 id="tO">Carpetas de origen</h3><div id="lO"></div><button class="mini" onclick="elegir('O')">+ Añadir carpeta</button></div>
 <div class="card" id="cD"><h3>Carpetas de destino</h3><div id="lD"></div><button class="mini" onclick="elegir('D')">+ Añadir carpeta</button></div>
-<div class="card"><h3>Opciones</h3><div class="opts" id="opts"></div><div id="pat" style="margin-top:12px"><small style="color:var(--tx2)">Nombre de los ficheros copiados (plantilla)</small><input type="text" id="patron" value="{nombre_origen}"></div></div>
+<div class="card" id="cOp"><h3>Opciones</h3><div class="opts" id="opts"></div><div id="pat" style="margin-top:12px"><small style="color:var(--tx2)">Nombre de los ficheros copiados (plantilla)</small><input type="text" id="patron" value="{nombre_origen}"></div></div>
 <div class="aviso" id="aviso"></div>
-<div class="card"><div style="display:flex;gap:8px"><button class="pri" id="go" onclick="iniciar()">Empezar</button><button id="stop" onclick="cancelar()" disabled>Cancelar</button></div>
+<div class="card" id="cC" style="display:none"><h3>Consola · mismos comandos que organizador.exe</h3><div style="display:flex;gap:8px"><input type="text" id="linea" placeholder='copiar --origen "C:\fotos" --destino "D:\copia" --hash   (escribe ayuda)' style="font-family:Consolas,monospace" autocomplete="off" spellcheck="false"><button class="pri" onclick="ejecutarLinea()">Ejecutar</button></div></div>
+<div class="card"><div id="bot" style="display:flex;gap:8px"><button class="pri" id="go" onclick="iniciar()">Empezar</button><button id="stop" onclick="cancelar()" disabled>Cancelar</button></div><div id="eq" style="margin-top:10px;color:var(--tx2);font:12px Consolas,monospace;word-break:break-all"></div>
 <div class="bar" id="bar"><i></i></div><div id="log"></div><div id="res"></div><div id="grupos"></div></div>
 </main>
 <div class="dlg" id="dlg"><div><b>Elegir carpeta</b><div class="row"><div class="p" id="dp"></div></div><div id="dl"></div>
@@ -50,16 +51,16 @@ let lado='O',cur='',job=null,desde=0,timer=null;
 const OPC={copiar:[['todo','Copiar todo tipo de archivos','Por defecto solo fotos'],['hash','Verificar por contenido (SHA-256)','Más lento, más seguro'],['saltar_iguales','Saltar los que ya están con otro nombre','Mismo contenido en el destino'],['omitir','No renombrar si existe un fichero distinto','Por defecto se renombra, nunca se pisa'],['simular','Solo simular','No toca nada, cuenta lo que haría'],['mover','Mover: borrar del origen tras verificar','Solo borra si TODOS los destinos están verificados','peligro']],
 duplicados:[['todo','Incluir vídeos, documentos y otros',''],['completo','Hashear todo (sin criba por tamaño)','Más lento'],['vacios','Incluir ficheros vacíos','Se ignoran por defecto']],
 espejo:[['simular','Solo simular','Recomendado la primera vez'],['contenido','Comparar por contenido','Por defecto tamaño y fecha'],['borrar_sobrantes','Quitar del destino lo que ya no está en el origen','Va a una cuarentena reversible','peligro'],['papelera','…y enviarlo a la papelera del sistema','Solo con la opción anterior','peligro']]};
-const TITO={copiar:'Carpetas de origen',duplicados:'Carpetas a analizar',espejo:'Carpeta de origen (la que manda)'};
+const SINTAX={copiar:'copiar',duplicados:'duplicados',espejo:'espejo'};const TITO={copiar:'Carpetas de origen',duplicados:'Carpetas a analizar',espejo:'Carpeta de origen (la que manda)'};
 function draw(){CA();document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==tab));
- document.getElementById('tO').textContent=TITO[tab];document.getElementById('cD').style.display=tab=='duplicados'?'none':'';
+ document.getElementById('tO').textContent=TITO[tab];const con=tab=='consola';document.getElementById('cD').style.display=(tab=='duplicados'||con)?'none':'';document.getElementById('cO').style.display=con?'none':'';document.getElementById('cOp').style.display=con?'none':'';document.getElementById('cC').style.display=con?'':'none';document.getElementById('go').style.display=con?'none':'';document.getElementById('eq').style.display=con?'none':'';
  document.getElementById('pat').style.display=tab=='copiar'?'':'none';
- document.getElementById('opts').innerHTML=OPC[tab].map(([k,t,s,p])=>`<label class="o ${p||''}"><input type="checkbox" id="f_${k}" ${k=='simular'&&tab=='espejo'?'checked':''} onchange="av()"><div><span>${t}</span><small>${s}</small></div></label>`).join('');
+ document.getElementById('opts').innerHTML=(OPC[tab]||[]).map(([k,t,s,p])=>`<label class="o ${p||''}"><input type="checkbox" id="f_${k}" ${k=='simular'&&tab=='espejo'?'checked':''} onchange="av()"><div><span>${t}</span><small>${s}</small></div></label>`).join('');
  lista('O');lista('D');av();document.getElementById('grupos').innerHTML='';}
-function lista(w){const a=w=='O'?O:D;document.getElementById('l'+w).innerHTML=a.map((p,i)=>`<div class="row"><div class="p" title="${p}">${p}</div><button class="mini" onclick="quitar('${w}',${i})">Quitar</button></div>`).join('')||'<div style="color:var(--tx2)">Ninguna todavía</div>'}
+function lista(w){setTimeout(eq,0);const a=w=='O'?O:D;document.getElementById('l'+w).innerHTML=a.map((p,i)=>`<div class="row"><div class="p" title="${p}">${p}</div><button class="mini" onclick="quitar('${w}',${i})">Quitar</button></div>`).join('')||'<div style="color:var(--tx2)">Ninguna todavía</div>'}
 function quitar(w,i){(w=='O'?O:D).splice(i,1);lista(w);GU()}
 const f=k=>{const e=document.getElementById('f_'+k);return !!e&&e.checked};
-function av(){const a=document.getElementById('aviso');let m='';
+function av(){eq();const a=document.getElementById('aviso');let m='';
  if(tab=='copiar'&&f('mover')&&!f('simular'))m='⚠ Modo mover: se borrará cada fichero del origen, pero solo después de comprobar que la copia es idéntica en todos los destinos.';
  if(tab=='espejo'&&f('borrar_sobrantes')&&!f('simular'))m='⚠ Lo que sobre en el destino se moverá a una cuarentena (o a la papelera). Se omite si hubo errores o si el origen está vacío.';
  a.style.display=m?'block':'none';a.textContent=m}
@@ -74,13 +75,24 @@ async function ir(p){const r=await api('/api/dir?path='+encodeURIComponent(p));c
  const dl=document.getElementById('dl');dl.innerHTML=h;dl.onclick=e=>{const p=e.target.dataset.p;if(p!==undefined)ir(p)};document.getElementById('dok').disabled=!cur}
 function cerrar(){document.getElementById('dlg').classList.remove('on')}
 function aceptar(){const a=lado=='O'?O:D;if(cur&&!a.includes(cur)){if(tab=='espejo'&&lado=='O')a.length=0;a.push(cur)}lista(lado);GU();cerrar()}
+const q=p=>/\s/.test(p)?'"'+p+'"':p;
+function args(){const a=[tab];const F={todo:'--todo',hash:'--hash',saltar_iguales:'--saltar-iguales',simular:'--simular',mover:'--mover',completo:'--completo',vacios:'--vacios',contenido:'--contenido',borrar_sobrantes:'--borrar-sobrantes',papelera:'--papelera'};
+ if(tab=='duplicados')a.push(...O);else{O.forEach(p=>a.push('--origen',p));D.forEach(p=>a.push('--destino',p))}
+ for(const [k] of OPC[tab]){if(f(k)){if(k=='omitir')a.push('--colision','omitir');else a.push(F[k])}}
+ const pt=document.getElementById('patron').value;if(tab=='copiar'&&pt&&pt!='{nombre_origen}')a.push('--patron',pt);return a}
+function eq(){const e=document.getElementById('eq');if(tab=='consola'){e.textContent='';return}e.textContent='Equivale a:  organizador '+args().map(q).join(' ')}
+const hist=[];let hi=0;
+function ejecutarLinea(){const l=document.getElementById('linea').value.trim();if(!l||job)return;hist.push(l);hi=hist.length;
+ if(/--(mover|borrar-sobrantes)/.test(l)&&!/--simular/.test(l)&&!confirm('Este comando puede BORRAR ficheros (mover o quitar sobrantes). ¿Ejecutarlo?'))return;
+ lanza({linea:l},'$ '+l)}
+document.getElementById('linea').addEventListener('keydown',e=>{if(e.key=='Enter')ejecutarLinea();else if(e.key=='ArrowUp'&&hi>0){document.getElementById('linea').value=hist[--hi]}else if(e.key=='ArrowDown'&&hi<hist.length){document.getElementById('linea').value=hist[++hi]||''}});
 async function iniciar(){if(job)return;
- const body={cmd:tab,origenes:O,destinos:D,patron:document.getElementById('patron').value};
- for(const [k] of OPC[tab])body[k]=f(k);body.colision=body.omitir?'omitir':'renombrar';
- if(tab=='copiar'&&body.mover&&!body.simular&&!confirm('Vas a MOVER ficheros: se borrarán del origen tras verificar la copia. ¿Continuar?'))return;
- if(tab=='espejo'&&body.borrar_sobrantes&&!body.simular&&!confirm('Se quitarán del destino los ficheros que no estén en el origen (a cuarentena o papelera). ¿Continuar?'))return;
- const r=await api('/api/run',{method:'POST',body:JSON.stringify(body)});if(!r.ok){document.getElementById('res').className='err';document.getElementById('res').textContent=r.error;return}
- job=1;desde=0;document.getElementById('log').textContent='';document.getElementById('res').textContent='';document.getElementById('grupos').innerHTML='';
+ const body={args:args()};
+ if(tab=='copiar'&&f('mover')&&!f('simular')&&!confirm('Vas a MOVER ficheros: se borrarán del origen tras verificar la copia. ¿Continuar?'))return;
+ if(tab=='espejo'&&f('borrar_sobrantes')&&!f('simular')&&!confirm('Se quitarán del destino los ficheros que no estén en el origen (a cuarentena o papelera). ¿Continuar?'))return;
+ lanza(body,'')}
+async function lanza(body,cab){const r=await api('/api/run',{method:'POST',body:JSON.stringify(body)});if(!r.ok){document.getElementById('res').className='err';document.getElementById('res').textContent=r.error;return}
+ job=1;desde=0;document.getElementById('log').textContent=cab?cab+'\n':'';document.getElementById('res').textContent='';document.getElementById('grupos').innerHTML='';
  document.getElementById('go').disabled=true;document.getElementById('stop').disabled=false;document.getElementById('bar').classList.add('ind');
  timer=setInterval(sondear,400)}
 async function sondear(){const r=await api('/api/job?desde='+desde);const L=document.getElementById('log');

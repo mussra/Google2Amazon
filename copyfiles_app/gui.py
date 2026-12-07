@@ -26,6 +26,7 @@ from .localization import Translator
 from .models import AppConfig
 from .persistence import HashCache, HistoryManager
 from .sync_engine import SyncEngine
+from .android_dialog import AndroidImportDialog
 
 logger = logging.getLogger(__name__)
 
@@ -174,6 +175,10 @@ class CopyFilesApp:
         self.btn_buscar_orig = ctk.CTkButton(frame_rutas, text=self.t("btn_buscar"),
                                               command=self._examinar_origen, width=100)
         self.btn_buscar_orig.grid(row=0, column=2, padx=10, pady=5)
+        self.btn_android = ctk.CTkButton(frame_rutas, text="📱 Importar desde Android (ADB)",
+                                          command=self._abrir_android, width=220,
+                                          fg_color="#2e7d32", hover_color="#1b5e20")
+        self.btn_android.grid(row=0, column=3, padx=10, pady=5)
 
         self.lbl_destino = ctk.CTkLabel(frame_rutas, text=self.t("lbl_destino"))
         self.lbl_destino.grid(row=1, column=0, padx=10, pady=5, sticky="w")
@@ -435,6 +440,10 @@ class CopyFilesApp:
     # ------------------------------------------------------------------
     # Helpers de rutas / carpetas
     # ------------------------------------------------------------------
+    def _abrir_android(self) -> None:
+        self._guardar_config_live()
+        AndroidImportDialog(self)
+
     def _examinar_origen(self) -> None:
         dir_s = filedialog.askdirectory()
         if dir_s:
@@ -549,6 +558,9 @@ class CopyFilesApp:
             accion_duplicados=self.metodo_borrado_var.get(), filtro_tamano_min=self.txt_size_min.get(),
             filtro_tamano_max=self.txt_size_max.get(), modo_apariencia=self.modo_apariencia_var.get(),
             color_acento_personalizado=self.color_acento_var.get(), color_fondo_paneles=self.color_marcos_var.get(),
+            android_roots=self.config.android_roots, android_hilos=self.config.android_hilos,
+            android_verificar_hash=self.config.android_verificar_hash,
+            android_borrar_tras_verificar=self.config.android_borrar_tras_verificar,
         )
 
     def _guardar_config_live(self) -> None:

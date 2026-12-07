@@ -1,0 +1,41 @@
+name: Build Windows exe (prerelease)
+
+# Solo manual: no se ejecuta en cada push (para no gastar minutos de Actions).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag de la prerelease (p. ej. v19.1-android-test1)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Tests
+        run: python -m unittest discover -s tests -t .
+        env:
+          PYTHONUTF8: "1"
+      - name: Descargar platform-tools (adb) de Google
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://dl.google.com/android/repository/platform-tools-latest-windows.zip -OutFile pt.zip
+          Expand-Archive pt.zip -DestinationPath .
+      - name: Build
+        run: |
+          pip install -r requirements.txt pyinstaller
+          pyinstaller --noconfirm --onefile --windowed --name OrganizadorInteligente --collect-all customtkinter --add-data "platform-tools;platform-tools" main.py
+      - name: Prerelease (el .exe va como asset, sin artifacts)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ inputs.tag }}" dist/OrganizadorInteligente.exe --prerelease --target "${{ github.sha }}" --title "${{ inputs.tag }}" --notes-file PRERELEASE_NOTES.md

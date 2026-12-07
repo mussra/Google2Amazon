@@ -44,6 +44,12 @@ class AppConfig:
     filtro_tamano_min: str = ""
     filtro_tamano_max: str = ""
 
+    # Origen Android (ADB)
+    android_roots: str = "/sdcard"  # una ruta del móvil por línea; /sdcard = todo
+    android_hilos: int = 3
+    android_verificar_hash: bool = True
+    android_borrar_tras_verificar: bool = False  # NUNCA activo por defecto
+
     modo_apariencia: str = "System"
     color_acento_personalizado: str = "#1f6aa5"
     color_fondo_paneles: str = "#2b2b2b"

@@ -31,6 +31,15 @@ ProgressCallback = Callable[[int], None]
 _INVALID_NAME_CHARS_RE = re.compile(r'[\\*?:"<>|]')
 
 
+def _sha256(ruta: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(ruta, "rb") as f:
+        while chunk := f.read(1024 * 1024):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 class SyncEngine:
     """Motor de sincronización de archivos entre carpeta origen y destino."""
 
@@ -48,6 +57,7 @@ class SyncEngine:
         self.activo = False
         self._completados: set[str] = set()
         self._seq_lock = threading.Lock()
+        self._seq_cache: dict[tuple[str, str, str], int] = {}
         self._cargar_checkpoint()
 
     # ------------------------------------------------------------------
@@ -154,32 +164,52 @@ class SyncEngine:
             resultado = resultado.replace(token, str(valor))
         return _INVALID_NAME_CHARS_RE.sub("", resultado).strip()
 
+    def _prefijo_secuencial(self, patron_base: str, archivo_origen: Path) -> str:
+        """Parte fija del nombre que precede al contador. Se resuelve el
+        patrón con un marcador en lugar del número (antes se resolvía con
+        0 y el prefijo nunca coincidía con los ficheros ya copiados, así
+        que el contador siempre devolvía 1 y los nombres colisionaban)."""
+        patron_fichero = patron_base.split("/")[-1] if "/" in patron_base else patron_base
+        marca = "\x00SEQ\x00"
+        for token in ("{sequential}", "{secuencial}"):
+            patron_fichero = patron_fichero.replace(token, marca)
+        resuelto = self.resolver_nombre_dinamico(
+            patron_fichero, archivo_origen, 0, self.cfg.ren_regex_busca, self.cfg.ren_regex_reemplaza
+        )
+        return resuelto.split(marca)[0] if marca in resuelto else resuelto
+
     def _siguiente_secuencial(self, carpeta_destino: Path, patron_base: str,
                                ext: str, archivo_origen: Path) -> int:
-        """Calcula el siguiente número de secuencia disponible en la
-        carpeta destino. Protegido con lock porque varias copias
-        concurrentes podrían pisarse el contador (defensivo; el motor
-        actual escanea en un único hilo, pero el lock deja la API
-        lista para paralelizar sin introducir una regresión sutil)."""
+        """Siguiente número de secuencia en la carpeta destino. Se lista
+        el disco una sola vez por carpeta/patrón; después el contador
+        vive en memoria (antes se relistaba la carpeta por cada fichero).
+        Protegido con lock por si se paraleliza la copia."""
         with self._seq_lock:
             if not carpeta_destino.exists():
                 return 1
-            patron_fichero = patron_base.split("/")[-1] if "/" in patron_base else patron_base
-            test_nombre = self.resolver_nombre_dinamico(
-                patron_fichero, archivo_origen, 0, self.cfg.ren_regex_busca, self.cfg.ren_regex_reemplaza
-            )
-            token_sec = "{sequential}" if "{sequential}" in patron_fichero else "{secuencial}"
-            prefix_test = test_nombre.split(token_sec)[0] if token_sec in patron_fichero else test_nombre
+            prefix = self._prefijo_secuencial(patron_base, archivo_origen)
+            clave = (str(carpeta_destino), prefix, ext)
+            if clave in self._seq_cache:
+                return self._seq_cache[clave] + 1
 
             max_secuencial = 0
             try:
                 for archivo in carpeta_destino.iterdir():
                     if archivo.is_file() and archivo.suffix.lower() == ext:
-                        if not prefix_test or archivo.name.startswith(prefix_test):
+                        if not prefix or archivo.name.startswith(prefix):
                             max_secuencial += 1
             except OSError as exc:
                 logger.debug("No se pudo listar %s: %s", carpeta_destino, exc)
+            self._seq_cache[clave] = max_secuencial
             return max_secuencial + 1
+
+    def _avanzar_secuencial(self, carpeta_destino: Path, patron_base: str,
+                            ext: str, archivo_origen: Path) -> None:
+        """Marca como usado un número de secuencia tras una copia real."""
+        with self._seq_lock:
+            clave = (str(carpeta_destino), self._prefijo_secuencial(patron_base, archivo_origen), ext)
+            if clave in self._seq_cache:
+                self._seq_cache[clave] += 1
 
     # ------------------------------------------------------------------
     # Copia
@@ -273,12 +303,22 @@ class SyncEngine:
                     self.on_log(f"⏭️ OMITIDO: {archivo.name}", "info")
                     self._registrar_checkpoint(abs_path_str)
                     return
-                ruta_destino = carpeta_destino / f"{nuevo_nombre_stem}_{int(time.time())}{ext}"
+                base_ts = int(time.time())
+                ruta_destino = carpeta_destino / f"{nuevo_nombre_stem}_{base_ts}{ext}"
+                n_extra = 1
+                while ruta_destino.exists():  # nunca pisar un fichero existente
+                    ruta_destino = carpeta_destino / f"{nuevo_nombre_stem}_{base_ts}_{n_extra}{ext}"
+                    n_extra += 1
 
             self._copiar_con_seguridad(archivo, ruta_destino)
             tamano = archivo.stat().st_size
+            if not self.cfg.dry_run:
+                self._avanzar_secuencial(carpeta_destino, patron_global, ext, archivo)
 
             if self.cfg.modo_mover and not self.cfg.dry_run:
+                # Nunca borrar el origen sin comprobar que la copia es idéntica.
+                if ruta_destino.stat().st_size != tamano or _sha256(ruta_destino) != _sha256(archivo):
+                    raise OSError("Verificación fallida: el origen NO se borra")
                 os.unlink(archivo)
 
             self._registrar_checkpoint(abs_path_str)

@@ -53,6 +53,7 @@ class Almacen:
         self.destino = Path(destino).resolve()
         self.destino.mkdir(parents=True, exist_ok=True)
         self.token = token
+        self.salida = None  # callable opcional para avisar en consola
         self.lock = threading.Lock()
         self.estado_path = self.destino / "_receptor_estado.json"
         self.estado: dict = {}
@@ -98,6 +99,28 @@ class Almacen:
             if cand.is_file() and cand.stat().st_size == size and sha256_fichero(cand) == sha:
                 return "igual"
         return "subir"
+
+    def verificar(self, dispositivo: str, esperados: list) -> dict:
+        """Valida en disco, de forma independiente a la subida, lo que la app dice haber enviado:
+        recalcula el SHA-256 de lo guardado y lo compara con lo esperado.
+        estado: ok | falta | distinto (existe pero con otro contenido)."""
+        res = []
+        cuenta = {"ok": 0, "falta": 0, "distinto": 0}
+        for f in esperados:
+            rel, size, sha = f["path"], int(f["size"]), str(f["sha256"]).lower()
+            final = self.destino_de(dispositivo, rel)
+            estado, visto = "falta", ""
+            for cand in self._candidatos(final):
+                if not cand.is_file():
+                    continue
+                h = sha256_fichero(cand)
+                if cand.stat().st_size == size and h == sha:
+                    estado, visto = "ok", h
+                    break
+                estado, visto = "distinto", h
+            cuenta[estado] += 1
+            res.append({"path": rel, "estado": estado, "sha256": visto})
+        return {"resultado": res, "resumen": {"total": len(esperados), **cuenta}}
 
     @staticmethod
     def _candidatos(final: Path):
@@ -175,6 +198,18 @@ def crear_handler(alm: Almacen):
                                     alm.decidir(disp, f["path"], int(f["size"]), f["sha256"])})
                     alm.evento(disp, estado="comparando", ultimo_manifest=len(files))
                     return self._json(200, {"ok": True, "resultado": res})
+                if u.path == "/api/v1/verify":
+                    j = json.loads(body.decode())
+                    r = alm.verificar(disp, j["files"])
+                    if j.get("prueba"):
+                        rs = r["resumen"]
+                        alm.evento(disp, ultima_prueba={
+                            "hora": time.strftime("%Y-%m-%d %H:%M:%S"), "correcta": rs["ok"] == rs["total"], **rs})
+                        if alm.salida:
+                            alm.salida(f"[PRUEBA {disp}] {rs['ok']}/{rs['total']} ficheros validados en el PC"
+                                       + ("" if rs["ok"] == rs["total"] else
+                                          f" (faltan {rs['falta']}, distintos {rs['distinto']})"))
+                    return self._json(200, {"ok": True, **r})
                 if u.path == "/api/v1/done":
                     r = json.loads(body.decode()) if body else {}
                     alm.evento(disp, estado="terminado", ultima_sync=time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -288,6 +323,7 @@ def main() -> None:
     if len(a.token) < 8:
         raise SystemExit("el token debe tener al menos 8 caracteres")
     srv = crear_servidor(Path(a.destino), a.token, puerto=a.puerto)
+    srv.almacen.salida = print  # type: ignore[attr-defined]
     try:
         iniciar_descubrimiento(a.puerto)
         print(f"Autodescubrimiento activo (UDP {PUERTO_DESCUBRIMIENTO}): la app puede encontrar este PC.")

@@ -45,4 +45,34 @@ class UploaderE2ETest {
             assertFalse(u3.ping())
         } catch (e: AssertionError) { throw e } finally { proc.destroy(); tmp.deleteRecursively() }
     }
+
+    @Test fun pruebaDelSistemaValidaEnAmbosLados() {
+        val repo = File(System.getProperty("user.dir")).parentFile.parentFile.parentFile
+        val tmp = createTempDir()
+        val destino = File(tmp, "destino")
+        val port = 19100 + (System.nanoTime() % 100).toInt()
+        val proc = ProcessBuilder("python3", "-m", "poc_movil.receptor.receptor", "--destino", destino.path,
+            "--token", "secreto123", "--puerto", "$port").directory(repo).redirectErrorStream(true).start()
+        try {
+            Thread.sleep(1500)
+            val base = "http://127.0.0.1:$port"
+            val logs = mutableListOf<String>()
+            val dir = File(tmp, "movil/_prueba_sistema")
+            val inf = Prueba.ejecutar(base, "secreto123", "PixelTest", dir, { logs += it }, { _, _ -> }, semilla = 42)
+            assertTrue(logs.joinToString("\n") + inf.fallos, inf.ok)
+            assertEquals(14, inf.total)
+            // estado del PC: la prueba quedó registrada como correcta
+            val estado = File(destino, "_receptor_estado.json").readText()
+            assertTrue(estado, estado.contains("\"correcta\": true"))
+            // si alguien altera o borra un fichero en el PC, la validación lo detecta
+            val u = Uploader(base, "secreto123", "Otro (prueba)", { }, { _, _ -> })
+            val esp = Prueba.crear(File(tmp, "movil/otra"), 7)
+            u.ejecutar(File(tmp, "movil/otra"))
+            val carp = destino.listFiles()!!.first { it.isDirectory && it.name.startsWith("Otro") }
+            File(carp, "texto.txt").appendText("corrupto")
+            File(carp, "docs/informe.pdf").delete()
+            val r = u.verificar(esp.map { Triple(it.rel, it.size, it.sha) }, false).getJSONObject("resumen")
+            assertEquals(1, r.getInt("distinto")); assertEquals(1, r.getInt("falta")); assertEquals(12, r.getInt("ok"))
+        } finally { proc.destroy(); tmp.deleteRecursively() }
+    }
 }

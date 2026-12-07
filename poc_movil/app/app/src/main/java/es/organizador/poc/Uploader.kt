@@ -58,6 +58,19 @@ class Uploader(
         return r.optBoolean("ok") && r.optString("sha256") == sha
     }
 
+    /** Pide al receptor que recalcule el hash de lo guardado y lo compare con lo esperado.
+     *  Cada elemento: (ruta, tamaño, sha256). Devuelve el JSON del receptor. */
+    fun verificar(lista: List<Triple<String, Long, String>>, prueba: Boolean): JSONObject {
+        val arr = JSONArray()
+        lista.forEach { (rel, size, sha) -> arr.put(JSONObject().put("path", rel).put("size", size).put("sha256", sha)) }
+        val c = conn("/api/v1/verify", "POST")
+        c.doOutput = true
+        val b = JSONObject().put("files", arr).put("prueba", prueba).toString().toByteArray()
+        c.setFixedLengthStreamingMode(b.size)
+        c.outputStream.use { it.write(b) }
+        return leer(c)
+    }
+
     fun ejecutar(raiz: File) {
         val ficheros = raiz.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") }.toList()
         log("${ficheros.size} ficheros en ${raiz.path}")

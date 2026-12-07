@@ -114,6 +114,52 @@ class T(Base):
         self.assertEqual(res, [200] * 8)
 
 
+class Verificacion(Base):
+    def lista(self, datos):
+        return [{"path": r, "size": len(d), "sha256": sha(d)} for r, d in datos.items()]
+
+    def verify(self, datos, prueba=False, dev="PixelA"):
+        body = json.dumps({"files": self.lista(datos), "prueba": prueba}).encode()
+        return self.req("POST", "/api/v1/verify", body, dev=dev)
+
+    def test_ok_falta_y_distinto(self):
+        datos = {"a.txt": b"aaa", "b/c.bin": b"ccc" * 100, "vacio": b""}
+        for r, d in datos.items():
+            self.assertEqual(self.put(r, d)[0], 200)
+        c, r = self.verify(datos)
+        self.assertEqual(r["resumen"], {"total": 3, "ok": 3, "falta": 0, "distinto": 0})
+        self.dest("a.txt").write_bytes(b"corrupto")
+        self.dest("b/c.bin").unlink()
+        c, r = self.verify(datos)
+        self.assertEqual({x["path"]: x["estado"] for x in r["resultado"]},
+                         {"a.txt": "distinto", "b/c.bin": "falta", "vacio": "ok"})
+
+    def test_copia_renombrada_cuenta_como_ok(self):
+        self.put("x.txt", b"uno")
+        self.put("x.txt", b"dos")  # queda como x_1.txt
+        c, r = self.verify({"x.txt": b"uno"}); self.assertEqual(r["resumen"]["ok"], 1)
+        c, r = self.verify({"x.txt": b"dos"}); self.assertEqual(r["resumen"]["ok"], 1)
+
+    def test_prueba_queda_registrada_y_avisa(self):
+        avisos = []
+        self.srv.almacen.salida = avisos.append
+        self.put("a.txt", b"aaa")
+        self.verify({"a.txt": b"aaa"}, prueba=True)
+        e = self.req("GET", "/api/v1/status")[1]["dispositivos"]["PixelA"]["ultima_prueba"]
+        self.assertTrue(e["correcta"]); self.assertEqual(e["total"], 1)
+        self.assertIn("1/1", avisos[0])
+        self.verify({"a.txt": b"aaa", "z": b"z"}, prueba=True)
+        e = self.req("GET", "/api/v1/status")[1]["dispositivos"]["PixelA"]["ultima_prueba"]
+        self.assertFalse(e["correcta"]); self.assertEqual(e["falta"], 1)
+
+    def test_ruta_peligrosa_no_sale_de_la_carpeta(self):
+        c, r = self.verify({"../../etc/passwd": b"x"})
+        self.assertEqual(c, 400)
+
+    def test_requiere_token(self):
+        self.assertEqual(self.req("POST", "/api/v1/verify", b"{}", token="mal")[0], 401)
+
+
 class Descubrimiento(unittest.TestCase):
     def test_responde_a_consulta_y_no_a_otra_cosa(self):
         import socket

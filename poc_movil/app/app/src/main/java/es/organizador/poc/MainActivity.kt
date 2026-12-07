@@ -113,11 +113,60 @@ class MainActivity : Activity() {
         scrollLog.addView(log)
         ac.addView(scrollLog, LinearLayout.LayoutParams(-1, Ui.dp(c, 220)))
         col.addView(ac)
+
+        // --- Diagnóstico (no estorba al flujo principal: va al final) ---
+        col.addView(Ui.hueco(c, 12))
+        val dg = Ui.tarjeta(c, "Prueba del sistema")
+        dg.addView(Ui.texto(c, "Crea datos de ejemplo en la carpeta de la prueba, los envía al PC y comprueba la copia en el móvil y en el PC. " +
+            "Si todo va bien, borra los datos de ejemplo.", 13f, Ui.TEXTO2).apply { setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 4)) })
+        val probar = Ui.botonSecundario(c, "Probar con datos de ejemplo")
+        dg.addView(probar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(c, 8) })
+        col.addView(dg)
         setContentView(raiz)
 
         if (host.text.isNotBlank()) estado.text = "Último PC: ${host.text}"
         buscar.setOnClickListener { buscarPc(host, buscar, enlaceAyuda) }
         if (host.text.isBlank()) buscarPc(host, buscar, enlaceAyuda)
+
+        probar.setOnClickListener {
+            if (up != null) { escribir("⚠ Espera a que termine la copia en curso."); return@setOnClickListener }
+            if (host.text.isBlank() || token.text.trim().length < 8) {
+                escribir("⚠ Para probar, rellena la dirección del PC y la clave."); return@setOnClickListener
+            }
+            if (!permiso()) return@setOnClickListener
+            val dir = File(carpeta.text.toString().trim(), "_prueba_sistema")
+            val base = "http://" + host.text.toString().trim()
+            val tk = token.text.toString().trim()
+            val nombre = disp.text.toString().trim().ifEmpty { Build.MODEL }
+            // marcador para bloquear el botón principal y evitar dos tareas a la vez
+            up = Uploader(base, tk, nombre, { }, { _, _ -> })
+            Ui.deshabilitar(probar, this, true); probar.text = "Probando..."
+            boton.isEnabled = false; Ui.estiloPrimarioNormal(boton, c); boton.setTextColor(Ui.DESHAB_TX); boton.background = Ui.forma(c, Ui.DESHAB_BG, null, 14)
+            escribir("— Prueba del sistema —")
+            bar.progress = 0; bar.visibility = android.view.View.VISIBLE
+            Thread {
+                var inf: Prueba.Informe? = null
+                try {
+                    if (!up!!.ping()) escribir("❌ El receptor no responde o la clave es incorrecta.")
+                    else inf = Prueba.ejecutar(base, tk, nombre, dir, { escribir(it) },
+                        { a, b -> runOnUiThread { bar.max = b; bar.progress = a; estado.text = "Prueba: $a de $b" } })
+                } catch (e: Exception) { escribir("❌ ${e.javaClass.simpleName}: ${e.message}") }
+                if (inf != null) {
+                    if (inf.ok) {
+                        dir.deleteRecursively()
+                        escribir("✅ PRUEBA CORRECTA: ${inf.total} ficheros (${inf.bytes / 1024} KB) validados en el móvil y en el PC. Datos de ejemplo borrados del móvil.")
+                    } else {
+                        escribir("❌ PRUEBA FALLIDA: ${inf.fallos.size} problema(s). Los datos de ejemplo se conservan en ${dir.path}")
+                        inf.fallos.forEach { escribir("❌ $it") }
+                    }
+                }
+                runOnUiThread {
+                    up = null; Ui.deshabilitar(probar, this, false); probar.text = "Probar con datos de ejemplo"; validar()
+                    estado.text = when { inf == null -> "Prueba no completada"; inf.ok -> "Prueba correcta"; else -> "Prueba fallida" }
+                    estado.setTextColor(if (inf?.ok == true) Ui.OK else Ui.ERROR)
+                }
+            }.start()
+        }
 
         boton.setOnClickListener {
             if (up != null) { up?.cancelado = true; return@setOnClickListener }

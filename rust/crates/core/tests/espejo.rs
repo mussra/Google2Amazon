@@ -118,17 +118,6 @@ fn origen_inexistente() {
 }
 
 #[test]
-fn papelera_no_disponible_no_borra() {
-    let d = tempfile::tempdir().unwrap();
-    let t = d.path();
-    w(&t.join("o/a.txt"), b"A", None);
-    w(&t.join("d1/viejo.txt"), b"V", None);
-    let r = eng(t, false, |o| { o.borrar_sobrantes = true; o.modo_borrado = ModoBorrado::Papelera; }).ejecutar(None, false);
-    assert!(r.errores > 0);
-    assert!(t.join("d1/viejo.txt").exists());
-}
-
-#[test]
 fn simulacion_no_toca_nada() {
     let d = tempfile::tempdir().unwrap();
     let t = d.path();
@@ -209,4 +198,41 @@ fn copia_corrupta_no_se_coloca() {
     let r = eng(t, false, |_| {}).con_copiador(cop).ejecutar(None, false);
     assert!(r.errores > 0);
     assert!(tree(&t.join("d1")).is_empty());
+}
+
+#[test]
+fn borrado_a_papelera_del_sistema_o_error_sin_perder_el_fichero() {
+    // Con HOME y XDG_DATA_HOME aislados la "papelera" es una carpeta temporal en Linux.
+    let h = tempfile::tempdir().unwrap();
+    std::env::set_var("HOME", h.path());
+    std::env::set_var("XDG_DATA_HOME", h.path().join("share"));
+    let d = tempfile::tempdir().unwrap();
+    let t = d.path();
+    w(&t.join("o/a"), b"A", Some(100));
+    w(&t.join("d1/solo"), b"S", Some(100));
+    let r = eng(t, false, |o| {
+        o.borrar_sobrantes = true;
+        o.modo_borrado = ModoBorrado::Papelera;
+    })
+    .ejecutar(None, false);
+    if r.errores == 0 {
+        assert!(!t.join("d1/solo").exists());
+        assert!(!tree(&t.join("d1")).contains(&"solo".to_string()));
+        assert!(h.path().join("share/Trash/files/solo").exists(), "debe estar en la papelera");
+    } else {
+        // entorno sin papelera: no se pierde nada
+        assert!(t.join("d1/solo").exists());
+    }
+    assert_eq!(fs::read(t.join("d1/a")).unwrap(), b"A");
+}
+
+#[test]
+fn eliminar_permanente_y_metodo_papelera() {
+    use organizador_core::papelera::eliminar;
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("x");
+    fs::write(&f, b"x").unwrap();
+    assert_eq!(eliminar(&f, "Eliminación Destructiva Permanente").unwrap(), false);
+    assert!(!f.exists());
+    assert!(eliminar(&d.path().join("no_existe"), "Enviar a la Papelera (Seguro)").is_err());
 }

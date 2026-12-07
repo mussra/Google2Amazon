@@ -3,7 +3,7 @@
 //! por defecto, va a una cuarentena reversible dentro del destino. Se niega a borrar si el
 //! origen está vacío o si hubo errores al copiar. Los ficheros excluidos por máscara ni se
 //! copian ni se borran.
-//! Papelera del sistema: pendiente de la fase 2 (hoy devuelve error, nunca borra).
+//! Papelera del sistema: crate::papelera (si falla, el fichero se queda y se cuenta como error).
 use crate::filters::MaskFilter;
 use crate::hashing::sha256_fichero;
 use crate::sync::{copia_estandar, resolver_ruta, CopiadorFn, LogFn, Nivel};
@@ -239,9 +239,7 @@ impl MirrorEngine {
         let d = raiz.join(rel);
         match self.o.modo_borrado {
             ModoBorrado::Permanente => std::fs::remove_file(&d)?,
-            ModoBorrado::Papelera => {
-                return Err(io::Error::new(io::ErrorKind::Unsupported, "papelera del sistema: pendiente de la fase 2"))
-            }
+            ModoBorrado::Papelera => crate::papelera::enviar(&d)?,
             ModoBorrado::Cuarentena => {
                 let q = raiz.join(CUARENTENA).join(sello).join(rel);
                 if let Some(p) = q.parent() {

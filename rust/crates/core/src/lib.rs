@@ -9,3 +9,4 @@ pub mod config;
 pub mod naming;
 pub mod sync;
 pub mod mirror;
+pub mod papelera;

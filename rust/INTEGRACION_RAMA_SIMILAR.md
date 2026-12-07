@@ -32,3 +32,9 @@ Intento C# (último commit): no hay ficheros C# en el árbol; se ignora.
 - Sesiones: guardar/cargar, ruta cambiada con mismo volumen (simulado), sesión corrupta.
 - Informe: una entrada por archivo, HTML escapado, CSV con comas y comillas.
 - Omni: dos y tres carpetas, conflicto, sin borrados, reintentos.
+
+## Requisitos de revisión de la fase 6 (receptor integrado), antes del merge a main
+1. Clave vacía = decisión de Ant, pero visible e intencional en la GUI: nunca se escucha sin clave por defecto, ni en el primer arranque ni en el autoarranque. El usuario debe dejarla vacía a sabiendas (confirmación explícita).
+2. Con el receptor escuchando sin clave, la interfaz lo muestra de forma clara: "escuchando, sin clave, solo WiFi de casa".
+3. Pruebas en ambos modos (con y sin clave) con datos desechables.
+4. Mover y espejo con borrado siguen siendo opt-in explícito y separados (el receptor nunca borra en el PC ni en el móvil sin esa opción).

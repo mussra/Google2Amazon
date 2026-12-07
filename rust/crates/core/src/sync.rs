@@ -63,7 +63,7 @@ pub fn resolver_ruta(p: &Path) -> PathBuf {
 }
 
 pub fn copia_estandar(origen: &Path, destino: &Path) -> io::Result<()> {
-    std::fs::copy(origen, destino)?;
+    crate::progreso::copiar(origen, destino)?;
     if let Ok(m) = std::fs::metadata(origen) {
         let _ = filetime::set_file_mtime(destino, filetime::FileTime::from_last_modification_time(&m));
     }

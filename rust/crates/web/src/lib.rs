@@ -69,13 +69,26 @@ pub fn servir(abrir: bool) -> std::io::Result<()> {
 }
 
 fn abrir_navegador(url: &str) {
-    use std::process::Command;
+    use std::process::{Command, Stdio};
+    // Ventana propia (modo aplicación de Edge/Chrome, sin barra de direcciones); si no hay, el navegador por defecto.
+    let app = format!("--app={url}");
     #[cfg(windows)]
-    { let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn(); }
+    {
+        for nav in ["msedge", "chrome"] {
+            let ok = Command::new("cmd").args(["/C", "start", "", nav, &app, "--window-size=1100,860"]).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+            if ok { return; }
+        }
+        let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    }
     #[cfg(target_os = "macos")]
-    { let _ = Command::new("open").arg(url).spawn(); }
+    { if Command::new("open").args(["-na", "Google Chrome", "--args", &app]).status().map(|s| s.success()).unwrap_or(false) { return; } let _ = Command::new("open").arg(url).spawn(); }
     #[cfg(all(unix, not(target_os = "macos")))]
-    { let _ = Command::new("xdg-open").arg(url).spawn(); }
+    {
+        for nav in ["google-chrome", "chromium", "chromium-browser", "microsoft-edge"] {
+            if Command::new(nav).args([&app, "--window-size=1100,860"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() { return; }
+        }
+        let _ = Command::new("xdg-open").arg(url).spawn();
+    }
 }
 
 struct Peticion { metodo: String, ruta: String, consulta: Vec<(String, String)>, cab: Vec<(String, String)>, cuerpo: Vec<u8> }
@@ -161,7 +174,7 @@ fn atender(mut c: TcpStream, st: Arc<Estado>) -> Option<()> {
                     let t = t.lock().unwrap();
                     let nuevas: Vec<&String> = t.log.iter().skip(desde).collect();
                     json_resp(&mut c, json!({"activo": !t.hecho, "hecho": t.hecho, "log": nuevas, "total": t.log.len(),
-                        "resumen": t.resumen, "errores": t.errores, "grupos": t.grupos, "bytes": st.bytes.load(Ordering::Relaxed)}));
+                        "resumen": t.resumen, "errores": t.errores, "grupos": t.grupos, "bytes": organizador_core::progreso::leer()}));
                 }
             }
         }
@@ -220,7 +233,7 @@ fn lanzar(st: &Arc<Estado>, v: Value) -> Value {
     let mut args = args;
     if args.first().map(|s| s == "duplicados").unwrap_or(false) && !args.iter().any(|a| a == "--json") { args.push("--json".into()); }
     let t = Arc::new(Mutex::new(Trabajo::default()));
-    st.bytes.store(0, Ordering::Relaxed);
+    organizador_core::progreso::reiniciar();
     *st.trabajo.lock().unwrap() = Some(t.clone());
     let cancelar = t.lock().unwrap().cancelar.clone();
     std::thread::spawn(move || {

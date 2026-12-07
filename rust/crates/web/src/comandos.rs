@@ -201,7 +201,17 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
             let eng = MirrorEngine::new(&a.origen[0], &a.destino, logger(&sal)(), o);
             if let Some(e) = eng.validar() { err(&format!("❌ {e}")); return 1; }
             let parar = vigilar(&cancelar, eng.activo.clone());
-            let r = eng.ejecutar(None, f("simular"));
+            if f("simular") {
+                let plan = eng.planificar();
+                for e in &plan.errores { err(&format!("❌ {e}")); }
+                for a in &plan.acciones { out(&format!("[simulación] {}: {} -> {}", a.tipo, a.rel, a.destino_raiz.display())); }
+                parar.store(true, Ordering::Relaxed);
+                let mb = plan.acciones.iter().filter(|a| a.tipo != "borrar").map(|a| a.tamano).sum::<u64>() as f64 / 1_048_576.0;
+                out(&format!("Simulación: se copiarían {}, se actualizarían {}, se quitarían {}, {} iguales ({:.2} MB a escribir). No se ha tocado nada.",
+                    plan.cuenta("copiar"), plan.cuenta("actualizar"), plan.cuenta("borrar"), plan.iguales, mb));
+                return if plan.errores.is_empty() { 0 } else { 1 };
+            }
+            let r = eng.ejecutar(None, false);
             parar.store(true, Ordering::Relaxed);
             out(&format!("Resumen: {} copiados, {} actualizados, {} borrados, {} iguales, {} errores.", r.copiados, r.actualizados, r.borrados, r.iguales, r.errores));
             if r.errores > 0 { 1 } else { 0 }

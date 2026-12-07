@@ -8,3 +8,4 @@ pub mod hashing;
 pub mod config;
 pub mod naming;
 pub mod sync;
+pub mod mirror;

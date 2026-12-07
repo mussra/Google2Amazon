@@ -31,7 +31,7 @@ input[type=text]{width:100%;font:inherit;color:var(--tx);background:#0f131b;bord
 .aviso{border:1px solid var(--warn);color:var(--warn);border-radius:8px;padding:8px 12px;margin-bottom:12px;display:none}
 </style></head><body>
 <header><h1>🗂️ Organizador Inteligente</h1><span class="sp"></span><span style="color:var(--tx2)" id="ver">v19 · núcleo Rust</span><button onclick="salir()">Salir</button></header>
-<nav id="tabs"><button data-t="copiar" class="on">Copiar</button><button data-t="duplicados">Duplicados</button><button data-t="espejo">Espejo</button><button data-t="consola">Consola</button></nav>
+<nav id="tabs"><button data-t="copiar" class="on">Copiar</button><button data-t="duplicados">Duplicados</button><button data-t="espejo">Espejo</button><button data-t="sincronizar">Sincronizar</button><button data-t="consola">Consola</button></nav>
 <main>
 <div class="card" id="cO"><h3 id="tO">Carpetas de origen</h3><div id="lO"></div><button class="mini" onclick="elegir('O')">+ Añadir carpeta</button></div>
 <div class="card" id="cD"><h3>Carpetas de destino</h3><div id="lD"></div><button class="mini" onclick="elegir('D')">+ Añadir carpeta</button></div>
@@ -69,11 +69,12 @@ const api=(p,o={})=>fetch(p,{...o,headers:{'X-Token':T,'Content-Type':'applicati
 let tab='copiar',O=[],D=[];const GU=()=>localStorage.setItem('carp_'+tab,JSON.stringify({O,D}));const CA=()=>{try{const g=JSON.parse(localStorage.getItem('carp_'+tab));O=g.O||[];D=g.D||[]}catch(e){O=[];D=[]}};
 let casa='.';api('/api/dir?path=').then(r=>{if(r.casa)casa=r.casa});let lado='O',cur='',job=null,desde=0,timer=null;
 const OPC={copiar:[['todo','Copiar todo tipo de archivos','Por defecto solo fotos'],['hash','Verificar por contenido (SHA-256)','Más lento, más seguro'],['saltar_iguales','Saltar los que ya están con otro nombre','Mismo contenido en el destino'],['omitir','No renombrar si existe un fichero distinto','Por defecto se renombra, nunca se pisa'],['simular','Solo simular','No toca nada, cuenta lo que haría'],['mover','Mover: borrar del origen tras verificar','Solo borra si TODOS los destinos están verificados','peligro'],['informe','Generar informe (HTML y CSV)','Una fila por fichero; se guarda en tu carpeta personal'],['apagar','Apagar el equipo al terminar','Solo si no hubo errores; 60 s para cancelar','peligro']],
+sincronizar:[['contenido','No recopiar lo que ya está con otro nombre','Mismo contenido, distinto nombre'],['hash','Comparar por contenido (SHA-256)','Más lento, detecta cambios sin cambio de fecha'],['simular','Solo simular','Lista lo que haría, no copia nada']],
 duplicados:[['todo','Incluir vídeos, documentos y otros',''],['completo','Hashear todo (sin criba por tamaño)','Más lento'],['vacios','Incluir ficheros vacíos','Se ignoran por defecto'],['similares','Buscar también imágenes parecidas','No solo idénticas (pHash). Tarda más.']],
 espejo:[['simular','Solo simular','Recomendado la primera vez'],['contenido','Comparar por contenido','Por defecto tamaño y fecha'],['borrar_sobrantes','Quitar del destino lo que ya no está en el origen','Va a una cuarentena reversible','peligro'],['papelera','…y enviarlo a la papelera del sistema','Solo con la opción anterior','peligro']]};
-const SINTAX={copiar:'copiar',duplicados:'duplicados',espejo:'espejo'};const TITO={copiar:'Carpetas de origen',duplicados:'Carpetas a analizar',espejo:'Carpeta de origen (la que manda)'};
+const SINTAX={copiar:'copiar',duplicados:'duplicados',espejo:'espejo',sincronizar:'sincronizar'};const TITO={sincronizar:'Carpetas a sincronizar (todas con todo)',copiar:'Carpetas de origen',duplicados:'Carpetas a analizar',espejo:'Carpeta de origen (la que manda)'};
 function draw(){CA();if(tab=='consola')setTimeout(constructor,0);document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==tab));
- document.getElementById('tO').textContent=TITO[tab];const con=tab=='consola';document.getElementById('cD').style.display=(tab=='duplicados'||con)?'none':'';document.getElementById('cO').style.display=con?'none':'';document.getElementById('cOp').style.display=con?'none':'';document.getElementById('cC').style.display=con?'':'none';document.getElementById('go').style.display=con?'none':'';document.getElementById('prev').style.display=(tab=='espejo'||tab=='copiar')?'':'none';document.getElementById('eq').style.display=con?'none':'';
+ document.getElementById('tO').textContent=TITO[tab];const con=tab=='consola';document.getElementById('cD').style.display=(tab=='duplicados'||tab=='sincronizar'||con)?'none':'';document.getElementById('cO').style.display=con?'none':'';document.getElementById('cOp').style.display=con?'none':'';document.getElementById('cC').style.display=con?'':'none';document.getElementById('go').style.display=con?'none':'';document.getElementById('prev').style.display=(tab=='espejo'||tab=='copiar'||tab=='sincronizar')?'':'none';document.getElementById('eq').style.display=con?'none':'';
  document.getElementById('pat').style.display=tab=='copiar'?'':'none';
  document.getElementById('opts').innerHTML=(OPC[tab]||[]).map(([k,t,s,p])=>`<label class="o ${p||''}"><input type="checkbox" id="f_${k}" ${k=='simular'&&tab=='espejo'?'checked':''} onchange="av()"><div><span>${t}</span><small>${s}</small></div></label>`).join('');
  lista('O');lista('D');av();document.getElementById('grupos').innerHTML='';}
@@ -95,7 +96,7 @@ async function ir(p){const r=await api('/api/dir?path='+encodeURIComponent(p));c
  const dl=document.getElementById('dl');dl.innerHTML=h;dl.onclick=e=>{const p=e.target.dataset.p;if(p!==undefined)ir(p)};document.getElementById('dok').disabled=!cur}
 function cerrar(){document.getElementById('dlg').classList.remove('on')}
 function aceptar(){if(lado=='L'){if(cur){L().value=(L().value.trimEnd()+' '+(lineaFlag?lineaFlag+' ':'')+q(cur)).trim()+' ';constructor()}cerrar();return}const a=lado=='O'?O:D;if(cur&&!a.includes(cur)){if(tab=='espejo'&&lado=='O')a.length=0;a.push(cur)}lista(lado);GU();cerrar()}
-const CMDS={copiar:{c:[['--origen','+ Origen'],['--destino','+ Destino']],o:[['--todo','todo tipo'],['--hash','verificar SHA-256'],['--saltar-iguales','saltar iguales'],['--simular','simular'],['--mover','mover (borra origen)',1]]},
+const CMDS={sincronizar:{c:[['','+ Carpeta']],o:[['--contenido','por contenido'],['--hash','comparar SHA-256'],['--simular','simular']]},copiar:{c:[['--origen','+ Origen'],['--destino','+ Destino']],o:[['--todo','todo tipo'],['--hash','verificar SHA-256'],['--saltar-iguales','saltar iguales'],['--simular','simular'],['--mover','mover (borra origen)',1]]},
 duplicados:{c:[['','+ Carpeta']],o:[['--todo','todo tipo'],['--completo','hashear todo'],['--vacios','con vacíos']]},
 espejo:{c:[['--origen','+ Origen'],['--destino','+ Destino']],o:[['--simular','simular'],['--contenido','por contenido'],['--borrar-sobrantes','borrar sobrantes',1],['--papelera','a la papelera',1]]}};
 const L=()=>document.getElementById('linea');
@@ -113,7 +114,7 @@ function insClave(){const t=document.getElementById('ctoken').value;if(!t)return
 L().addEventListener('input',constructor);
 const q=p=>/\s/.test(p)?'"'+p+'"':p;
 function args(){const a=[tab];const F={similares:'--similares',apagar:'--apagar-al-terminar',informe:'',todo:'--todo',hash:'--hash',saltar_iguales:'--saltar-iguales',simular:'--simular',mover:'--mover',completo:'--completo',vacios:'--vacios',contenido:'--contenido',borrar_sobrantes:'--borrar-sobrantes',papelera:'--papelera'};
- if(tab=='duplicados')a.push(...O);else{O.forEach(p=>a.push('--origen',p));D.forEach(p=>a.push('--destino',p))}
+ if(tab=='duplicados'||tab=='sincronizar')a.push(...O);else{O.forEach(p=>a.push('--origen',p));D.forEach(p=>a.push('--destino',p))}
  for(const [k] of OPC[tab]){if(f(k)){if(k=='omitir')a.push('--colision','omitir');else if(k=='informe')a.push('--informe',casa+(casa.includes('\\')?'\\':'/')+'Organizador_informe_'+new Date().toISOString().slice(0,19).replace(/[-:T]/g,''));else a.push(F[k])}}
  if(tab=='duplicados'&&f('similares')){const u=document.getElementById('x_umbral').value.trim();if(u!=='')a.push('--umbral',u)}
  if(tab=='copiar')for(const k of ['excluir','mascara-incluir','mascara-excluir','tam-min','tam-max','renombrar-busca','renombrar-reemplaza']){const v=document.getElementById('x_'+k).value.trim();if(v)a.push('--'+k,v)}

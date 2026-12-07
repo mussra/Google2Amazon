@@ -14,3 +14,8 @@ Carta blanca de Ant: decidir sin bloquear. Fuera de ella: merge a main, publicar
 12. HEIC no se decodifica todavía: se cuenta como "no se pudo leer" y se omite (apuntado como pendiente; en Android/Pixel las fotos suelen ser JPG).
 13. Borrar parecidas: el plan lleva similar+umbral y antes de borrar se vuelve a comprobar el pHash contra una conservada; si ya no se parece, no se toca. Con borrado exacto nunca se borra una parecida no idéntica.
 14. En grupos de parecidas la GUI muestra miniaturas (endpoint /api/miniatura, solo con token) y la regla "conservar la de mayor tamaño".
+
+15. Omnidireccional (comando `sincronizar`, pestaña Sincronizar): N carpetas, todo acaba en todas, NUNCA borra.
+16. Conflicto (misma ruta, contenido distinto): se conservan las dos versiones; la ajena se copia como `nombre_CONFLICTO_<hash8>.ext`. El nombre depende del contenido, así repetir no copia nada.
+17. Comparación por defecto: tamaño, luego fecha (tolerancia 2 s), luego hash si hay duda. `--hash` fuerza hash; `--contenido` ignora nombres.
+18. Cada copia va a .tmp, se verifica por tamaño y SHA-256 y se renombra; 3 intentos; 4 hilos en paralelo.

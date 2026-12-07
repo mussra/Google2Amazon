@@ -142,3 +142,22 @@ fn duplicados_similares_agrupa_parecidas_y_no_borra_nada() {
     let (_, l) = correr(&["duplicados", d.path().to_str().unwrap(), "--similares", "--umbral", "0"]);
     assert!(l.contains("0 grupos de imágenes parecidas") || l.contains("1 grupos"), "{l}");
 }
+
+#[test]
+fn sincronizar_comando_simular_y_real_sin_borrar() {
+    let d = tempfile::tempdir().unwrap();
+    let (a, b, c) = (d.path().join("a"), d.path().join("b"), d.path().join("c"));
+    for (p, f, t) in [(&a, "x.txt", "A"), (&b, "y.txt", "B"), (&c, "z.txt", "C")] { std::fs::create_dir_all(p).unwrap(); std::fs::write(p.join(f), t).unwrap(); }
+    let dirs = [a.to_str().unwrap(), b.to_str().unwrap(), c.to_str().unwrap()];
+    let mut args = vec!["sincronizar"]; args.extend(dirs);
+    let mut sim = args.clone(); sim.push("--simular");
+    let (cod, l) = correr(&sim);
+    assert_eq!(cod, 0, "{l}");
+    assert!(l.contains("Simulación: 6 copias"), "{l}");
+    assert!(!a.join("y.txt").exists(), "simular no copia");
+    let (cod, l) = correr(&args);
+    assert_eq!(cod, 0, "{l}");
+    for p in [&a, &b, &c] { for f in ["x.txt", "y.txt", "z.txt"] { assert!(p.join(f).exists(), "{} en {}", f, p.display()); } }
+    assert_eq!(correr(&["sincronizar", a.to_str().unwrap()]).0, 2);
+    assert!(correr(&args).1.contains("0 copiados"));
+}

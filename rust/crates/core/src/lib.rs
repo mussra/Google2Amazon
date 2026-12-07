@@ -12,6 +12,7 @@ pub mod naming;
 pub mod sync;
 pub mod mirror;
 pub mod papelera;
+pub mod omni;
 pub mod similares;
 pub mod regex_wizard;
 pub mod sessions;

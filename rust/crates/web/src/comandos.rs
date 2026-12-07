@@ -23,6 +23,7 @@ USO
   organizador sesion guardar|listar|usar|borrar NOMBRE [--origen DIR ... --destino DIR ...] [--sesiones FICHERO]
   organizador cancelar-apagado
   organizador regex bloques | bloque NOMBRE [VALOR] | combinar y|o|no A [B] | probar PATRON [--campo C] [--sensible] DIR...
+  organizador sincronizar DIR DIR [DIR3 ...] [--contenido] [--hash] [--simular]
   organizador gui        abre la interfaz gráfica (también al hacer doble clic sin argumentos)
   organizador version
 
@@ -32,6 +33,12 @@ BORRAR-DUPLICADOS (elimina lo que marcaste; plan = lista de {conservar: [rutas],
   duplicados ... --similares [--umbral N]   busca imágenes PARECIDAS (pHash, distancia 0-64, por defecto 10), no solo idénticas.
                          Borrar parecidas comprueba el pHash en vez del SHA-256; nunca borra una imagen que ya no se parezca.
   `duplicados ... --json` imprime los grupos en una línea JSON (para interfaces).
+
+SINCRONIZAR (omnidireccional: cada carpeta acaba con TODOS los ficheros de todas; NUNCA borra)
+  --contenido   no recopia lo que ya existe con otro nombre (mismo contenido)
+  --hash        compara por contenido todos los ficheros con la misma ruta
+  Si un fichero con la misma ruta tiene contenido distinto en dos carpetas, se conservan LAS DOS versiones
+  (la ajena como nombre_CONFLICTO_xxxxxxxx.ext). Cada copia se verifica (tamaño y SHA-256).
 
 SESIONES (guardan carpetas y opciones; el disco se reconoce por su ID de volumen aunque cambie de letra)
   sesion guardar NOMBRE --origen A --destino B [opciones de copiar]   guarda
@@ -271,6 +278,26 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
             out(&format!("Resumen: {} grupos, {:.2} MB liberables, {} ficheros analizados, {} hasheados ({} desde caché), {:.0} ms. No se ha borrado nada.",
                 grupos.len(), liberable as f64 / 1_048_576.0, m.ficheros, m.hasheados, m.desde_cache, m.tiempo_ms));
             0
+        }
+        "sincronizar" => {
+            use organizador_core::omni::{analizar, sincronizar, LogOmni, OmniOpciones};
+            if a.pos.len() < 2 { err(&format!("sincronizar necesita al menos dos carpetas\n\n{AYUDA}")); return 2; }
+            let mut o = OmniOpciones::default();
+            o.contenido = f("contenido");
+            o.hash = f("hash");
+            let (s1, s2) = (sal.clone(), sal.clone());
+            let lg: LogOmni = Arc::new(move |m, e| s1(m, e));
+            let diffs = analizar(&a.pos, &o, &cancelar, &lg);
+            if diffs.is_empty() && a.pos.iter().filter(|p| PathBuf::from(p).is_dir()).count() < 2 { return 2; }
+            if f("simular") {
+                for d in &diffs { s2(&format!("[simulación] {}{} -> {}", if d.conflicto { "conflicto: " } else { "copiar: " }, d.origen.display(), d.destino.display()), false); }
+                let mb = diffs.iter().map(|d| d.tamano).sum::<u64>() as f64 / 1_048_576.0;
+                out(&format!("Simulación: {} copias ({:.2} MB), {} conflictos. No se ha tocado nada.", diffs.len(), mb, diffs.iter().filter(|d| d.conflicto).count()));
+                return 0;
+            }
+            let r = sincronizar(&diffs, &o, None, &cancelar, &lg);
+            out(&format!("Resumen: {} copiados ({} conflictos con las dos versiones conservadas), {} errores, {} pendientes por cancelación. Nada se ha borrado.", r.copiados, r.conflictos, r.errores, r.pendientes));
+            if r.errores > 0 { 1 } else { 0 }
         }
         "regex" => {
             use organizador_core::regex_wizard as rw;

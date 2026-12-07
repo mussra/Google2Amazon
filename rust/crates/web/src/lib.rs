@@ -254,7 +254,7 @@ fn lanzar(st: &Arc<Estado>, v: Value) -> Value {
         v.get("args").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default()
     };
     match args.first().map(|s| s.as_str()) {
-        Some("copiar" | "regex" | "sesion" | "cancelar-apagado" | "duplicados" | "borrar-duplicados" | "espejo" | "version" | "ayuda" | "help") => {}
+        Some("copiar" | "sincronizar" | "regex" | "sesion" | "cancelar-apagado" | "duplicados" | "borrar-duplicados" | "espejo" | "version" | "ayuda" | "help") => {}
         _ => return json!({"ok": false, "error": "Comando no disponible aquí. Escribe «ayuda» para ver los comandos."}),
     }
     let mut args = args;

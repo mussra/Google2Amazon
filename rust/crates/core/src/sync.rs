@@ -115,6 +115,7 @@ pub struct SyncEngine {
     on_progress: ProgresoFn,
     copiador: CopiadorFn,
     pub resumen: Resumen,
+    pub informe: Vec<crate::informe::EntradaInforme>,
     sin_guardar: usize,
 }
 
@@ -148,6 +149,7 @@ impl SyncEngine {
             on_progress,
             copiador: Box::new(copia_estandar),
             resumen: Resumen::default(),
+            informe: Vec::new(),
             sin_guardar: 0,
         };
         e.cargar_checkpoint();
@@ -492,6 +494,7 @@ impl SyncEngine {
             Err(e) => {
                 self.resumen.errores += 1;
                 self.log(&format!("❌ ERROR: {nombre} -> {e}"), Nivel::Error);
+                self.informe.push(crate::informe::EntradaInforme { timestamp: crate::informe::ahora(), accion: "ERROR".into(), origen: abs.clone(), destino: String::new(), bytes: 0, ok: false, detalle: e.to_string() });
             }
         }
     }
@@ -533,6 +536,7 @@ impl SyncEngine {
             if self.cfg.colision == "omitir" {
                 self.log(&format!("⏭️ OMITIDO: {nombre}"), Nivel::Info);
                 self.resumen.omitidos += 1;
+                self.informe.push(crate::informe::EntradaInforme { timestamp: crate::informe::ahora(), accion: "OMITIDO".into(), origen: abs.to_string(), destino: ruta_destino.to_string_lossy().to_string(), bytes: 0, ok: true, detalle: "ya existe un fichero distinto".into() });
                 self.registrar_checkpoint(abs.to_string());
                 return Ok(());
             }
@@ -581,6 +585,7 @@ impl SyncEngine {
             "COPIADO"
         };
         self.resumen.copiados += 1;
+        self.informe.push(crate::informe::EntradaInforme { timestamp: crate::informe::ahora(), accion: if self.cfg.modo_mover { "MOVIDO" } else { "COPIADO" }.into(), origen: abs.to_string(), destino: ruta_destino.to_string_lossy().to_string(), bytes: tamano, ok: true, detalle: if ya_copiado { "ya estaba copiado".into() } else { String::new() } });
         self.log(&format!("✅ {accion}: {nombre} -> {nombre_destino}"), Nivel::Ok);
         (self.on_progress)(tamano);
         Ok(())
@@ -634,6 +639,11 @@ impl SyncEngineMulti {
         }
         self.activo.store(false, Ordering::Relaxed);
         total
+    }
+
+    /// Entradas del informe de todos los orígenes, en orden.
+    pub fn informe(&self) -> Vec<crate::informe::EntradaInforme> {
+        self.motores.iter().flat_map(|m| m.informe.iter().cloned()).collect()
     }
 
     pub fn detener(&self) {

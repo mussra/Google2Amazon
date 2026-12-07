@@ -178,6 +178,11 @@ fn atender(mut c: TcpStream, st: Arc<Estado>) -> Option<()> {
                 }
             }
         }
+        ("GET", "/api/sesiones") => {
+            let g = organizador_core::sessions::GestorSesiones::abrir(&organizador_core::sessions::fichero_por_defecto());
+            let v: Vec<Value> = g.sesiones().iter().map(|s| json!({"name": s.name, "origenes": s.origenes.len(), "destinos": s.destinos.len()})).collect();
+            json_resp(&mut c, json!({"sesiones": v}));
+        }
         ("POST", "/api/plan") => {
             let ruta = std::env::temp_dir().join(format!("organizador_plan_{}.json", aleatorio()));
             let ok = serde_json::from_slice::<Value>(&req.cuerpo).map(|v| v.is_array()).unwrap_or(false) && std::fs::write(&ruta, &req.cuerpo).is_ok();
@@ -227,7 +232,7 @@ fn lanzar(st: &Arc<Estado>, v: Value) -> Value {
         v.get("args").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default()
     };
     match args.first().map(|s| s.as_str()) {
-        Some("copiar" | "duplicados" | "borrar-duplicados" | "espejo" | "version" | "ayuda" | "help") => {}
+        Some("copiar" | "sesion" | "cancelar-apagado" | "duplicados" | "borrar-duplicados" | "espejo" | "version" | "ayuda" | "help") => {}
         _ => return json!({"ok": false, "error": "Comando no disponible aquí. Escribe «ayuda» para ver los comandos."}),
     }
     let mut args = args;

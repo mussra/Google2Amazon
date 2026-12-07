@@ -36,6 +36,7 @@ input[type=text]{width:100%;font:inherit;color:var(--tx);background:#0f131b;bord
 <div class="card" id="cO"><h3 id="tO">Carpetas de origen</h3><div id="lO"></div><button class="mini" onclick="elegir('O')">+ Añadir carpeta</button></div>
 <div class="card" id="cD"><h3>Carpetas de destino</h3><div id="lD"></div><button class="mini" onclick="elegir('D')">+ Añadir carpeta</button></div>
 <div class="card" id="cOp"><h3>Opciones</h3><div class="opts" id="opts"></div><div id="pat" style="margin-top:12px"><small style="color:var(--tx2)">Nombre de los ficheros copiados (plantilla)</small><input type="text" id="patron" value="{nombre_origen}"></div></div>
+<div class="card" id="cS"><h3>Sesiones</h3><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select id="ses" style="min-width:200px"></select><button class="mini" onclick="sesUsar()">Usar</button><button class="mini" onclick="sesGuardar()">Guardar la configuración actual…</button><button class="mini" onclick="sesBorrar()">Borrar</button></div><small style="color:var(--tx2)">Una sesión guarda carpetas y opciones (no guarda «mover»). El disco se reconoce aunque cambie de letra.</small></div>
 <div class="aviso" id="aviso"></div>
 <div class="card" id="cC" style="display:none"><h3>Consola · mismos comandos que organizador.exe</h3><div style="display:flex;gap:8px"><input type="text" id="linea" placeholder='copiar --origen "C:\fotos" --destino "D:\copia" --hash   (escribe ayuda)' style="font-family:Consolas,monospace" autocomplete="off" spellcheck="false"><button class="pri" onclick="ejecutarLinea()">Ejecutar</button></div>
 <div id="cb" style="margin-top:12px"><div class="row" style="flex-wrap:wrap"><small style="color:var(--tx2)">Comando</small><span id="cmds"></span></div>
@@ -51,8 +52,8 @@ input[type=text]{width:100%;font:inherit;color:var(--tx);background:#0f131b;bord
 const T=new URLSearchParams(location.search).get('t')||sessionStorage.t;sessionStorage.t=T;history.replaceState(null,'','/');
 const api=(p,o={})=>fetch(p,{...o,headers:{'X-Token':T,'Content-Type':'application/json'}}).then(r=>r.json());
 let tab='copiar',O=[],D=[];const GU=()=>localStorage.setItem('carp_'+tab,JSON.stringify({O,D}));const CA=()=>{try{const g=JSON.parse(localStorage.getItem('carp_'+tab));O=g.O||[];D=g.D||[]}catch(e){O=[];D=[]}};
-let lado='O',cur='',job=null,desde=0,timer=null;
-const OPC={copiar:[['todo','Copiar todo tipo de archivos','Por defecto solo fotos'],['hash','Verificar por contenido (SHA-256)','Más lento, más seguro'],['saltar_iguales','Saltar los que ya están con otro nombre','Mismo contenido en el destino'],['omitir','No renombrar si existe un fichero distinto','Por defecto se renombra, nunca se pisa'],['simular','Solo simular','No toca nada, cuenta lo que haría'],['mover','Mover: borrar del origen tras verificar','Solo borra si TODOS los destinos están verificados','peligro']],
+let casa='.';api('/api/dir?path=').then(r=>{if(r.casa)casa=r.casa});let lado='O',cur='',job=null,desde=0,timer=null;
+const OPC={copiar:[['todo','Copiar todo tipo de archivos','Por defecto solo fotos'],['hash','Verificar por contenido (SHA-256)','Más lento, más seguro'],['saltar_iguales','Saltar los que ya están con otro nombre','Mismo contenido en el destino'],['omitir','No renombrar si existe un fichero distinto','Por defecto se renombra, nunca se pisa'],['simular','Solo simular','No toca nada, cuenta lo que haría'],['mover','Mover: borrar del origen tras verificar','Solo borra si TODOS los destinos están verificados','peligro'],['informe','Generar informe (HTML y CSV)','Una fila por fichero; se guarda en tu carpeta personal'],['apagar','Apagar el equipo al terminar','Solo si no hubo errores; 60 s para cancelar','peligro']],
 duplicados:[['todo','Incluir vídeos, documentos y otros',''],['completo','Hashear todo (sin criba por tamaño)','Más lento'],['vacios','Incluir ficheros vacíos','Se ignoran por defecto']],
 espejo:[['simular','Solo simular','Recomendado la primera vez'],['contenido','Comparar por contenido','Por defecto tamaño y fecha'],['borrar_sobrantes','Quitar del destino lo que ya no está en el origen','Va a una cuarentena reversible','peligro'],['papelera','…y enviarlo a la papelera del sistema','Solo con la opción anterior','peligro']]};
 const SINTAX={copiar:'copiar',duplicados:'duplicados',espejo:'espejo'};const TITO={copiar:'Carpetas de origen',duplicados:'Carpetas a analizar',espejo:'Carpeta de origen (la que manda)'};
@@ -64,7 +65,7 @@ function draw(){CA();if(tab=='consola')setTimeout(constructor,0);document.queryS
 function lista(w){setTimeout(eq,0);const a=w=='O'?O:D;document.getElementById('l'+w).innerHTML=a.map((p,i)=>`<div class="row"><div class="p" title="${p}">${p}</div><button class="mini" onclick="quitar('${w}',${i})">Quitar</button></div>`).join('')||'<div style="color:var(--tx2)">Ninguna todavía</div>'}
 function quitar(w,i){(w=='O'?O:D).splice(i,1);lista(w);GU()}
 const f=k=>{const e=document.getElementById('f_'+k);return !!e&&e.checked};
-function av(){eq();const a=document.getElementById('aviso');let m='';
+function av(){eq();document.getElementById('cS').style.display=tab=='copiar'?'':'none';if(tab=='copiar')sesCargar();const a=document.getElementById('aviso');let m='';
  if(tab=='copiar'&&f('mover')&&!f('simular'))m='⚠ Modo mover: se borrará cada fichero del origen, pero solo después de comprobar que la copia es idéntica en todos los destinos.';
  if(tab=='espejo'&&f('borrar_sobrantes')&&!f('simular'))m='⚠ Lo que sobre en el destino se moverá a una cuarentena (o a la papelera). Se omite si hubo errores o si el origen está vacío.';
  a.style.display=m?'block':'none';a.textContent=m}
@@ -96,11 +97,15 @@ let lineaFlag='';
 function insClave(){const t=document.getElementById('ctoken').value;if(!t)return;L().value=L().value.trimEnd()+' --clave '+q(t)+' ';document.getElementById('ctoken').value='';constructor()}
 L().addEventListener('input',constructor);
 const q=p=>/\s/.test(p)?'"'+p+'"':p;
-function args(){const a=[tab];const F={todo:'--todo',hash:'--hash',saltar_iguales:'--saltar-iguales',simular:'--simular',mover:'--mover',completo:'--completo',vacios:'--vacios',contenido:'--contenido',borrar_sobrantes:'--borrar-sobrantes',papelera:'--papelera'};
+function args(){const a=[tab];const F={apagar:'--apagar-al-terminar',informe:'',todo:'--todo',hash:'--hash',saltar_iguales:'--saltar-iguales',simular:'--simular',mover:'--mover',completo:'--completo',vacios:'--vacios',contenido:'--contenido',borrar_sobrantes:'--borrar-sobrantes',papelera:'--papelera'};
  if(tab=='duplicados')a.push(...O);else{O.forEach(p=>a.push('--origen',p));D.forEach(p=>a.push('--destino',p))}
- for(const [k] of OPC[tab]){if(f(k)){if(k=='omitir')a.push('--colision','omitir');else a.push(F[k])}}
+ for(const [k] of OPC[tab]){if(f(k)){if(k=='omitir')a.push('--colision','omitir');else if(k=='informe')a.push('--informe',casa+(casa.includes('\\')?'\\':'/')+'Organizador_informe_'+new Date().toISOString().slice(0,19).replace(/[-:T]/g,''));else a.push(F[k])}}
  const pt=document.getElementById('patron').value;if(tab=='copiar'&&pt&&pt!='{nombre_origen}')a.push('--patron',pt);return a}
 function eq(){const e=document.getElementById('eq');if(tab=='consola'){e.textContent='';return}e.textContent='Equivale a:  organizador '+args().map(q).join(' ')}
+async function sesCargar(){const r=await api('/api/sesiones');const e=document.getElementById('ses');if(!e)return;const v=e.value;e.innerHTML=(r.sesiones||[]).map(x=>`<option value="${esc(x.name)}">${esc(x.name)} (${x.origenes} orígenes, ${x.destinos} destinos)</option>`).join('')||'<option value="">Ninguna guardada</option>';if(v)e.value=v}
+function sesUsar(){const n=document.getElementById('ses').value;if(!n||job)return;lanza({args:['sesion','usar',n]},'$ organizador sesion usar '+q(n))}
+async function sesGuardar(){const n=prompt('Nombre de la sesión');if(!n)return;if(!O.length||!D.length){alert('Añade antes al menos una carpeta de origen y una de destino.');return}const a=args();a.splice(0,1,'sesion','guardar',n);await lanza({args:a},'$ organizador '+a.map(q).join(' '));setTimeout(sesCargar,1200)}
+async function sesBorrar(){const n=document.getElementById('ses').value;if(!n||job||!confirm('¿Borrar la sesión «'+n+'»? Solo se borra la configuración guardada.'))return;await lanza({args:['sesion','borrar',n]},'');setTimeout(sesCargar,1200)}
 const hist=[];let hi=0;
 function ejecutarLinea(){const l=document.getElementById('linea').value.trim();if(!l||job)return;hist.push(l);hi=hist.length;
  if(/^borrar-duplicados/.test(l)&&!/--simular/.test(l)&&!confirm('Este comando ELIMINARÁ los ficheros del plan. ¿Ejecutarlo?'))return;
@@ -109,6 +114,7 @@ function ejecutarLinea(){const l=document.getElementById('linea').value.trim();i
 document.getElementById('linea').addEventListener('keydown',e=>{if(e.key=='Enter')ejecutarLinea();else if(e.key=='ArrowUp'&&hi>0){document.getElementById('linea').value=hist[--hi]}else if(e.key=='ArrowDown'&&hi<hist.length){document.getElementById('linea').value=hist[++hi]||''}});
 function vistaPrevia(){if(job)return;const a=args();if(!a.includes('--simular'))a.push('--simular');lanza({args:a},'VISTA PREVIA (no se ha tocado nada):')}
 async function iniciar(){if(job)return;
+ if(tab=='copiar'&&f('apagar')&&!f('simular')&&!confirm('El equipo se APAGARÁ al terminar la copia si no hay errores. ¿Continuar?'))return;
  const body={args:args()};
  if(tab=='copiar'&&f('mover')&&!f('simular')&&!confirm('Vas a MOVER ficheros: se borrarán del origen tras verificar la copia. ¿Continuar?'))return;
  if(tab=='espejo'&&f('borrar_sobrantes')&&!f('simular')&&!confirm('Se quitarán del destino los ficheros que no estén en el origen (a cuarentena o papelera). ¿Continuar?'))return;

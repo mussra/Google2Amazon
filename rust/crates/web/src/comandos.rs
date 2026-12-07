@@ -20,6 +20,8 @@ USO
   organizador duplicados DIR [DIR2 ...] [opciones]
   organizador espejo     --origen DIR --destino DIR [--destino DIR2 ...] [opciones]
   organizador borrar-duplicados --plan FICHERO.json [--definitivo] [--simular]
+  organizador sesion guardar|listar|usar|borrar NOMBRE [--origen DIR ... --destino DIR ...] [--sesiones FICHERO]
+  organizador cancelar-apagado
   organizador gui        abre la interfaz gráfica (también al hacer doble clic sin argumentos)
   organizador version
 
@@ -27,6 +29,15 @@ BORRAR-DUPLICADOS (elimina lo que marcaste; plan = lista de {conservar: [rutas],
   Antes de borrar cada fichero comprueba (SHA-256) que sigue habiendo una copia conservada idéntica.
   Va a la papelera del sistema. --definitivo borra sin papelera. --simular no toca nada.
   `duplicados ... --json` imprime los grupos en una línea JSON (para interfaces).
+
+SESIONES (guardan carpetas y opciones; el disco se reconoce por su ID de volumen aunque cambie de letra)
+  sesion guardar NOMBRE --origen A --destino B [opciones de copiar]   guarda
+  sesion usar NOMBRE [--simular]                                       copia con lo guardado
+  sesion listar | sesion borrar NOMBRE
+
+INFORME Y APAGADO (en copiar)
+  --informe RUTA         escribe un informe: RUTA.html acaba en HTML, .csv en CSV, otra cosa ambos
+  --apagar-al-terminar   apaga el equipo en 60 s al acabar SIN errores (--apagar-en SEG para otro plazo)
 
 COPIAR (copia con verificación; por defecto solo fotos y NO borra nada del origen)
   --todo                 incluir también vídeos, documentos y otros tipos
@@ -88,12 +99,15 @@ struct Args {
     config: Option<String>,
     cache: Option<String>,
     plan: Option<String>,
+    informe: Option<String>,
+    apagar_en: Option<String>,
+    sesiones: Option<String>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
     let mut it = args.iter().cloned();
     let cmd = it.next().unwrap_or_default();
-    let mut a = Args { cmd, pos: vec![], origen: vec![], destino: vec![], flags: vec![], patron: None, colision: None, config: None, cache: None, plan: None };
+    let mut a = Args { cmd, pos: vec![], origen: vec![], destino: vec![], flags: vec![], patron: None, colision: None, config: None, cache: None, plan: None, informe: None, apagar_en: None, sesiones: None };
     while let Some(x) = it.next() {
         let mut val = |n: &str| it.next().ok_or_else(|| format!("{n} necesita un valor"));
         match x.as_str() {
@@ -104,6 +118,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--config" => a.config = Some(val("--config")?),
             "--cache" => a.cache = Some(val("--cache")?),
             "--plan" => a.plan = Some(val("--plan")?),
+            "--informe" => a.informe = Some(val("--informe")?),
+            "--apagar-en" => a.apagar_en = Some(val("--apagar-en")?),
+            "--sesiones" => a.sesiones = Some(val("--sesiones")?),
             s if s.starts_with("--") => a.flags.push(s.trim_start_matches("--").to_string()),
             _ => a.pos.push(x),
         }
@@ -127,7 +144,7 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
     };
     let f = |n: &str| a.flags.iter().any(|x| x == n);
     for x in &a.flags {
-        let ok = ["todo", "mover", "hash", "saltar-iguales", "simular", "completo", "vacios", "borrar-sobrantes", "papelera", "contenido", "help", "sin-navegador", "json", "definitivo"];
+        let ok = ["todo", "mover", "hash", "saltar-iguales", "simular", "completo", "vacios", "borrar-sobrantes", "papelera", "contenido", "help", "sin-navegador", "json", "definitivo", "apagar-al-terminar"];
         if !ok.contains(&x.as_str()) { err(&format!("Opción desconocida: --{x}\n\n{AYUDA}")); return 2; }
     }
     match a.cmd.as_str() {
@@ -150,11 +167,32 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
                 cfg.colision = c.clone();
             }
             let ck = std::env::temp_dir().join("organizador_cli_checkpoint.json");
+            let cfg_dry = cfg.dry_run;
             let mut eng = SyncEngineMulti::new(cfg, ck, logger(&sal), || Box::new(|_| {}));
             let parar = vigilar(&cancelar, eng.activo.clone());
             let r = eng.iniciar();
             parar.store(true, Ordering::Relaxed);
             out(&format!("Resumen: {} copiados, {} omitidos, {} errores.", r.copiados, r.omitidos, r.errores));
+            if let Some(ri) = &a.informe {
+                let ent = eng.informe();
+                match organizador_core::informe::escribir(&PathBuf::from(ri), &ent, &a.origen, &a.destino) {
+                    Ok(v) => out(&format!("📋 Informe: {}", v.join(", "))),
+                    Err(e) => { err(&format!("❌ No se pudo escribir el informe: {e}")); }
+                }
+            }
+            let pedido = f("apagar-al-terminar") || a.apagar_en.is_some();
+            let cancelado = cancelar.load(Ordering::Relaxed);
+            if pedido {
+                if organizador_core::apagado::debe_apagar(true, r.errores, cancelado) && !cfg_dry {
+                    let seg: u32 = a.apagar_en.as_deref().and_then(|x| x.parse().ok()).unwrap_or(60);
+                    match organizador_core::apagado::programar(seg) {
+                        Ok(()) => out(&format!("⏻ El equipo se apagará en {seg} s. Para cancelar: organizador cancelar-apagado")),
+                        Err(e) => err(&format!("❌ No se pudo programar el apagado: {e}")),
+                    }
+                } else {
+                    out("⏻ No se apaga el equipo: hubo errores, se canceló o era una simulación.");
+                }
+            }
             if r.errores > 0 { 1 } else { 0 }
         }
         "duplicados" => {
@@ -181,6 +219,44 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
             out(&format!("Resumen: {} grupos, {:.2} MB liberables, {} ficheros analizados, {} hasheados ({} desde caché), {:.0} ms. No se ha borrado nada.",
                 grupos.len(), liberable as f64 / 1_048_576.0, m.ficheros, m.hasheados, m.desde_cache, m.tiempo_ms));
             0
+        }
+        "cancelar-apagado" => match organizador_core::apagado::cancelar() { Ok(()) => { out("Apagado cancelado (si había uno programado)."); 0 } Err(e) => { err(&format!("No se pudo cancelar: {e}")); 1 } },
+        "sesion" => {
+            use organizador_core::sessions::{DiskRef, GestorSesiones, Session};
+            let fich = a.sesiones.as_ref().map(PathBuf::from).unwrap_or_else(organizador_core::sessions::fichero_por_defecto);
+            let mut g = GestorSesiones::abrir(&fich);
+            let sub = a.pos.first().cloned().unwrap_or_default();
+            let nombre = a.pos.get(1).cloned().unwrap_or_default();
+            match sub.as_str() {
+                "listar" => {
+                    if g.sesiones().is_empty() { out("No hay sesiones guardadas."); }
+                    for s in g.sesiones() { out(&format!("{}  ({} orígenes, {} destinos){}", s.name, s.origenes.len(), s.destinos.len(), if s.last_used.is_empty() { String::new() } else { format!("  último uso: {}", s.last_used) })); }
+                    0
+                }
+                "guardar" => {
+                    if nombre.is_empty() || a.origen.is_empty() || a.destino.is_empty() { err(&format!("sesion guardar NOMBRE --origen DIR --destino DIR [opciones]\n\n{AYUDA}")); return 2; }
+                    let mut op: Vec<String> = a.flags.iter().filter(|x| *x != "mover" && *x != "apagar-al-terminar").map(|x| format!("--{x}")).collect();
+                    if f("mover") { out("ℹ️ --mover no se guarda en la sesión: al usarla tendrás que añadirlo a propósito (sesion usar NOMBRE --mover)."); }
+                    if let Some(p) = &a.patron { op.push("--patron".into()); op.push(p.clone()); }
+                    if let Some(c) = &a.colision { op.push("--colision".into()); op.push(c.clone()); }
+                    let s = Session { name: nombre.clone(), origenes: a.origen.iter().map(|p| DiskRef::desde_ruta(p)).collect(), destinos: a.destino.iter().map(|p| DiskRef::desde_ruta(p)).collect(), opciones: op, ..Default::default() };
+                    match g.guardar_sesion(s) { Ok(()) => { out(&format!("Sesión «{nombre}» guardada en {}", fich.display())); 0 } Err(e) => { err(&format!("No se pudo guardar: {e}")); 1 } }
+                }
+                "borrar" => match g.borrar(&nombre) { Ok(true) => { out(&format!("Sesión «{nombre}» borrada.")); 0 } Ok(false) => { err("No existe esa sesión."); 1 } Err(e) => { err(&format!("{e}")); 1 } },
+                "usar" => {
+                    let Some(s) = g.obtener(&nombre).cloned() else { err(&format!("No existe la sesión «{nombre}».")); return 1; };
+                    let mut cargs = vec!["copiar".to_string()];
+                    for o in &s.origenes { cargs.push("--origen".into()); cargs.push(o.resolver()); }
+                    for d in &s.destinos { cargs.push("--destino".into()); cargs.push(d.resolver()); }
+                    cargs.extend(s.opciones.iter().cloned());
+                    cargs.extend(a.flags.iter().map(|x| format!("--{x}")));
+                    out(&format!("▶ Sesión «{nombre}»: {}", cargs.join(" ")));
+                    let c = ejecutar(&cargs, sal.clone(), cancelar);
+                    let _ = g.marcar_usada(&nombre);
+                    c
+                }
+                _ => { err(&format!("sesion necesita: guardar | listar | usar | borrar\n\n{AYUDA}")); 2 }
+            }
         }
         "borrar-duplicados" => {
             let Some(pf) = a.plan.as_ref() else { err(&format!("borrar-duplicados necesita --plan FICHERO.json\n\n{AYUDA}")); return 2; };

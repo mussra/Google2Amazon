@@ -24,7 +24,7 @@ input[type=text]{width:100%;font:inherit;color:var(--tx);background:#0f131b;bord
 .bar{height:6px;background:#0f131b;border-radius:4px;overflow:hidden;margin:10px 0}.bar i{display:block;height:100%;width:0;background:var(--ac);transition:width .3s}
 .bar.ind i{width:35%;animation:m 1.2s infinite ease-in-out}@keyframes m{0%{margin-left:-35%}100%{margin-left:100%}}
 #res{font-weight:600;margin-top:8px}.ok{color:var(--ok)}.err{color:var(--err)}
-.dlg{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center}.dlg.on{display:flex}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}.grid2 input{width:100%}.dlg{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center}.dlg.on{display:flex}
 .dlg>div{background:var(--card);border:1px solid var(--line);border-radius:12px;width:560px;max-width:94vw;max-height:80vh;display:flex;flex-direction:column;padding:16px}
 #dl{overflow:auto;flex:1;margin:10px 0;border:1px solid var(--line);border-radius:8px}#dl div{padding:6px 10px;cursor:pointer;border-bottom:1px solid var(--line)}#dl div:hover{background:#202737}
 .grp{border:1px solid var(--line);border-radius:8px;margin:8px 0;padding:8px 10px;font-family:Consolas,monospace;font-size:12.5px}.grp b{font-family:inherit;color:var(--tx2);font-weight:500}
@@ -36,6 +36,13 @@ input[type=text]{width:100%;font:inherit;color:var(--tx);background:#0f131b;bord
 <div class="card" id="cO"><h3 id="tO">Carpetas de origen</h3><div id="lO"></div><button class="mini" onclick="elegir('O')">+ Añadir carpeta</button></div>
 <div class="card" id="cD"><h3>Carpetas de destino</h3><div id="lD"></div><button class="mini" onclick="elegir('D')">+ Añadir carpeta</button></div>
 <div class="card" id="cOp"><h3>Opciones</h3><div class="opts" id="opts"></div><div id="pat" style="margin-top:12px"><small style="color:var(--tx2)">Nombre de los ficheros copiados (plantilla)</small><input type="text" id="patron" value="{nombre_origen}"></div></div>
+<div class="card" id="cF"><h3>Filtros y renombrado</h3>
+<div class="grid2"><div><small>Excluir nombres que cumplan esta expresión regular</small><div style="display:flex;gap:6px"><input type="text" id="x_excluir" placeholder="ej. (?i)\.(tmp|bak)$" oninput="eq()"><button class="mini" onclick="abrirRegex('x_excluir')">Asistente…</button></div></div>
+<div><small>Solo estos nombres (máscaras: *.jpg;*.png)</small><input type="text" id="x_mascara-incluir" oninput="eq()"></div>
+<div><small>Nunca estos nombres (máscaras)</small><input type="text" id="x_mascara-excluir" oninput="eq()"></div>
+<div style="display:flex;gap:8px"><div><small>Tamaño mínimo (MB)</small><input type="text" id="x_tam-min" oninput="eq()"></div><div><small>Tamaño máximo (MB)</small><input type="text" id="x_tam-max" oninput="eq()"></div></div>
+<div><small>Renombrar: buscar (regex sobre el nombre nuevo)</small><div style="display:flex;gap:6px"><input type="text" id="x_renombrar-busca" oninput="eq()"><button class="mini" onclick="abrirRegex('x_renombrar-busca')">Asistente…</button></div></div>
+<div><small>Renombrar: reemplazar por (grupos \1)</small><input type="text" id="x_renombrar-reemplaza" oninput="eq()"></div></div></div>
 <div class="card" id="cS"><h3>Sesiones</h3><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select id="ses" style="min-width:200px"></select><button class="mini" onclick="sesUsar()">Usar</button><button class="mini" onclick="sesGuardar()">Guardar la configuración actual…</button><button class="mini" onclick="sesBorrar()">Borrar</button></div><small style="color:var(--tx2)">Una sesión guarda carpetas y opciones (no guarda «mover»). El disco se reconoce aunque cambie de letra.</small></div>
 <div class="aviso" id="aviso"></div>
 <div class="card" id="cC" style="display:none"><h3>Consola · mismos comandos que organizador.exe</h3><div style="display:flex;gap:8px"><input type="text" id="linea" placeholder='copiar --origen "C:\fotos" --destino "D:\copia" --hash   (escribe ayuda)' style="font-family:Consolas,monospace" autocomplete="off" spellcheck="false"><button class="pri" onclick="ejecutarLinea()">Ejecutar</button></div>
@@ -46,6 +53,13 @@ input[type=text]{width:100%;font:inherit;color:var(--tx);background:#0f131b;bord
 <div class="card"><div id="bot" style="display:flex;gap:8px"><button class="pri" id="go" onclick="iniciar()">Empezar</button><button id="prev" onclick="vistaPrevia()" style="display:none">Vista previa (no toca nada)</button><button id="stop" onclick="cancelar()" disabled>Cancelar</button></div><div id="eq" style="margin-top:10px;color:var(--tx2);font:12px Consolas,monospace;word-break:break-all"></div>
 <div class="bar" id="bar"><i></i></div><div id="bytes" style="color:var(--tx2);font-size:12px;margin:-4px 0 6px"></div><div id="log"></div><div id="res"></div><div id="grupos"></div></div>
 </main>
+<div class="dlg" id="rdlg"><div style="width:min(860px,94vw)"><b>Asistente de expresiones regulares</b>
+<div style="display:flex;gap:8px;margin:8px 0"><input type="text" id="rx" style="font-family:Consolas,monospace" oninput="rxPrev()" placeholder="expresión regular"><span id="rxe" style="min-width:120px;font-size:12px"></span></div>
+<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><small>Campo a evaluar</small><select id="rxc" onchange="rxPrev()"><option>nombre_archivo</option><option>directorio_padre</option><option>ruta_completa</option><option>extension</option></select><label><input type="checkbox" id="rxi" checked onchange="rxPrev()"> Ignorar mayúsculas</label>
+<small>Combinar el siguiente bloque con:</small><select id="rxm"><option value="">añadir al final</option><option value="y">Y (ambos)</option><option value="o">O (cualquiera)</option></select><button class="mini" onclick="document.getElementById('rx').value='';rxPrev()">Limpiar</button></div>
+<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"><input type="text" id="rxv" placeholder="valor del bloque…" style="max-width:200px"><span id="rxb"></span></div>
+<div id="rxr" style="max-height:300px;overflow:auto;background:#0b0f16;border-radius:8px;padding:6px;font:12px Consolas,monospace"></div><div id="rxs" style="margin:6px 0;color:var(--tx2)"></div>
+<div style="display:flex;gap:8px;justify-content:flex-end"><button onclick="document.getElementById('rdlg').style.display='none'">Cancelar</button><button class="pri" onclick="rxAplicar()">Aplicar</button></div></div></div>
 <div class="dlg" id="dlg"><div><b>Elegir carpeta</b><div class="row"><div class="p" id="dp"></div></div><div id="dl"></div>
 <div style="display:flex;gap:8px;justify-content:flex-end"><button onclick="cerrar()">Cancelar</button><button class="pri" id="dok" onclick="aceptar()">Usar esta carpeta</button></div></div></div>
 <script>
@@ -65,7 +79,7 @@ function draw(){CA();if(tab=='consola')setTimeout(constructor,0);document.queryS
 function lista(w){setTimeout(eq,0);const a=w=='O'?O:D;document.getElementById('l'+w).innerHTML=a.map((p,i)=>`<div class="row"><div class="p" title="${p}">${p}</div><button class="mini" onclick="quitar('${w}',${i})">Quitar</button></div>`).join('')||'<div style="color:var(--tx2)">Ninguna todavía</div>'}
 function quitar(w,i){(w=='O'?O:D).splice(i,1);lista(w);GU()}
 const f=k=>{const e=document.getElementById('f_'+k);return !!e&&e.checked};
-function av(){eq();document.getElementById('cS').style.display=tab=='copiar'?'':'none';if(tab=='copiar')sesCargar();const a=document.getElementById('aviso');let m='';
+function av(){eq();document.getElementById('cS').style.display=tab=='copiar'?'':'none';document.getElementById('cF').style.display=tab=='copiar'?'':'none';if(tab=='copiar')sesCargar();const a=document.getElementById('aviso');let m='';
  if(tab=='copiar'&&f('mover')&&!f('simular'))m='⚠ Modo mover: se borrará cada fichero del origen, pero solo después de comprobar que la copia es idéntica en todos los destinos.';
  if(tab=='espejo'&&f('borrar_sobrantes')&&!f('simular'))m='⚠ Lo que sobre en el destino se moverá a una cuarentena (o a la papelera). Se omite si hubo errores o si el origen está vacío.';
  a.style.display=m?'block':'none';a.textContent=m}
@@ -100,6 +114,7 @@ const q=p=>/\s/.test(p)?'"'+p+'"':p;
 function args(){const a=[tab];const F={apagar:'--apagar-al-terminar',informe:'',todo:'--todo',hash:'--hash',saltar_iguales:'--saltar-iguales',simular:'--simular',mover:'--mover',completo:'--completo',vacios:'--vacios',contenido:'--contenido',borrar_sobrantes:'--borrar-sobrantes',papelera:'--papelera'};
  if(tab=='duplicados')a.push(...O);else{O.forEach(p=>a.push('--origen',p));D.forEach(p=>a.push('--destino',p))}
  for(const [k] of OPC[tab]){if(f(k)){if(k=='omitir')a.push('--colision','omitir');else if(k=='informe')a.push('--informe',casa+(casa.includes('\\')?'\\':'/')+'Organizador_informe_'+new Date().toISOString().slice(0,19).replace(/[-:T]/g,''));else a.push(F[k])}}
+ if(tab=='copiar')for(const k of ['excluir','mascara-incluir','mascara-excluir','tam-min','tam-max','renombrar-busca','renombrar-reemplaza']){const v=document.getElementById('x_'+k).value.trim();if(v)a.push('--'+k,v)}
  const pt=document.getElementById('patron').value;if(tab=='copiar'&&pt&&pt!='{nombre_origen}')a.push('--patron',pt);return a}
 function eq(){const e=document.getElementById('eq');if(tab=='consola'){e.textContent='';return}e.textContent='Equivale a:  organizador '+args().map(q).join(' ')}
 async function sesCargar(){const r=await api('/api/sesiones');const e=document.getElementById('ses');if(!e)return;const v=e.value;e.innerHTML=(r.sesiones||[]).map(x=>`<option value="${esc(x.name)}">${esc(x.name)} (${x.origenes} orígenes, ${x.destinos} destinos)</option>`).join('')||'<option value="">Ninguna guardada</option>';if(v)e.value=v}
@@ -155,6 +170,21 @@ async function borrarMarcados(){if(job)return;const [n,b]=totales();if(!n)return
  const r=await api('/api/plan',{method:'POST',body:JSON.stringify(plan)});if(!r.ok){document.getElementById('res').className='err';document.getElementById('res').textContent=r.error;return}
  const a=['borrar-duplicados','--plan',r.ruta];if(sim)a.push('--simular');if(def)a.push('--definitivo');
  await lanza({args:a},'$ organizador '+a.map(q).join(' '));GR=[];document.getElementById("grupos").innerHTML=""}
+
+const BLQ={'Empieza por':v=>'^'+rxEsc(v),'Termina en':v=>rxEsc(v)+'$','Contiene':v=>rxEsc(v),'No contiene':v=>'^(?!.*'+rxEsc(v)+')','Extensión':v=>'(?:^|\\.)'+rxEsc(v.replace(/^\./,''))+'$','Número al final':()=>'\\d+$','Fecha YYYYMMDD':()=>'\\d{8}','Cualquier cosa':()=>'.*'};
+const rxEsc=s=>s.replace(/[.*+?^${}()|[\]\\\/]/g,'\\$&');
+let rxDestino='';
+function abrirRegex(id){rxDestino=id;document.getElementById('rx').value=document.getElementById(id).value;
+ document.getElementById('rxb').innerHTML=Object.keys(BLQ).map(k=>`<button class="mini" onclick="rxBloque('${k}')">${k}</button>`).join(' ');
+ document.getElementById('rdlg').style.display='flex';rxPrev()}
+function rxBloque(k){const b=BLQ[k](document.getElementById('rxv').value);const e=document.getElementById('rx');const m=document.getElementById('rxm').value;const a=e.value;
+ e.value=!a?b:m=='y'?`(?=.*${a})(?=.*${b})`:m=='o'?`${a}|${b}`:a+b;rxPrev()}
+let rxT=null;function rxPrev(){clearTimeout(rxT);rxT=setTimeout(async()=>{const r=await api('/api/regex',{method:'POST',body:JSON.stringify({expr:document.getElementById('rx').value,campo:document.getElementById('rxc').value,ignorar:document.getElementById('rxi').checked,dirs:O})});
+ const e=document.getElementById('rxe');if(r.error){e.style.color='#ff6b6b';e.textContent='❌ no válida';document.getElementById('rxr').innerHTML='';document.getElementById('rxs').textContent=r.error;return}
+ e.style.color='#5ad07a';e.textContent='✅ válida';
+ document.getElementById('rxr').innerHTML=(r.filas||[]).map(f=>`<div style="color:${f.coincide?'#5ad07a':'#9aa4b2'}">${f.coincide?'✅':'—'} ${esc(f.nombre)} <small style="color:#667">[${esc(f.valor)}]</small></div>`).join('')||'<div style="color:#667">Añade carpetas de origen para ver la vista previa con tus ficheros.</div>';
+ document.getElementById('rxs').textContent=O.length?`${r.coinciden} de ${r.total} ficheros coinciden`:''},150)}
+function rxAplicar(){document.getElementById(rxDestino).value=document.getElementById('rx').value;document.getElementById('rdlg').style.display='none';eq()}
 
 draw();
 </script></body></html>

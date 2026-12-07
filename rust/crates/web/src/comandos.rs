@@ -22,6 +22,7 @@ USO
   organizador borrar-duplicados --plan FICHERO.json [--definitivo] [--simular]
   organizador sesion guardar|listar|usar|borrar NOMBRE [--origen DIR ... --destino DIR ...] [--sesiones FICHERO]
   organizador cancelar-apagado
+  organizador regex bloques | bloque NOMBRE [VALOR] | combinar y|o|no A [B] | probar PATRON [--campo C] [--sensible] DIR...
   organizador gui        abre la interfaz gráfica (también al hacer doble clic sin argumentos)
   organizador version
 
@@ -34,6 +35,13 @@ SESIONES (guardan carpetas y opciones; el disco se reconoce por su ID de volumen
   sesion guardar NOMBRE --origen A --destino B [opciones de copiar]   guarda
   sesion usar NOMBRE [--simular]                                       copia con lo guardado
   sesion listar | sesion borrar NOMBRE
+
+FILTROS Y RENOMBRADO (en copiar)
+  --excluir REGEX            no copia los ficheros cuyo NOMBRE coincide (admite lookahead como Python)
+  --mascara-incluir MASCARAS   solo estos nombres (ej. *.jpg;*.png)    --mascara-excluir MASCARAS   nunca estos
+  --tam-min MB   --tam-max MB        filtra por tamaño
+  --renombrar-busca REGEX --renombrar-reemplaza TEXTO   regex sobre el nombre nuevo (grupos \\1 como en Python)
+  regex probar ayuda a construir el patrón con vista previa sobre una carpeta.
 
 INFORME Y APAGADO (en copiar)
   --informe RUTA         escribe un informe: RUTA.html acaba en HTML, .csv en CSV, otra cosa ambos
@@ -102,12 +110,13 @@ struct Args {
     informe: Option<String>,
     apagar_en: Option<String>,
     sesiones: Option<String>,
+    extra: Vec<(String, String)>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
     let mut it = args.iter().cloned();
     let cmd = it.next().unwrap_or_default();
-    let mut a = Args { cmd, pos: vec![], origen: vec![], destino: vec![], flags: vec![], patron: None, colision: None, config: None, cache: None, plan: None, informe: None, apagar_en: None, sesiones: None };
+    let mut a = Args { cmd, pos: vec![], origen: vec![], destino: vec![], flags: vec![], patron: None, colision: None, config: None, cache: None, plan: None, informe: None, apagar_en: None, sesiones: None, extra: vec![] };
     while let Some(x) = it.next() {
         let mut val = |n: &str| it.next().ok_or_else(|| format!("{n} necesita un valor"));
         match x.as_str() {
@@ -121,6 +130,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--informe" => a.informe = Some(val("--informe")?),
             "--apagar-en" => a.apagar_en = Some(val("--apagar-en")?),
             "--sesiones" => a.sesiones = Some(val("--sesiones")?),
+            k @ ("--excluir" | "--mascara-incluir" | "--mascara-excluir" | "--tam-min" | "--tam-max" | "--renombrar-busca" | "--renombrar-reemplaza" | "--campo") => {
+                let v = val(k)?; a.extra.push((k.trim_start_matches("--").to_string(), v))
+            }
             s if s.starts_with("--") => a.flags.push(s.trim_start_matches("--").to_string()),
             _ => a.pos.push(x),
         }
@@ -144,7 +156,7 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
     };
     let f = |n: &str| a.flags.iter().any(|x| x == n);
     for x in &a.flags {
-        let ok = ["todo", "mover", "hash", "saltar-iguales", "simular", "completo", "vacios", "borrar-sobrantes", "papelera", "contenido", "help", "sin-navegador", "json", "definitivo", "apagar-al-terminar"];
+        let ok = ["todo", "mover", "hash", "saltar-iguales", "simular", "completo", "vacios", "borrar-sobrantes", "papelera", "contenido", "help", "sin-navegador", "json", "definitivo", "apagar-al-terminar", "sensible"];
         if !ok.contains(&x.as_str()) { err(&format!("Opción desconocida: --{x}\n\n{AYUDA}")); return 2; }
     }
     match a.cmd.as_str() {
@@ -162,6 +174,24 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
             if f("hash") { cfg.verificar_copia = "hash".into(); }
             if f("saltar-iguales") { cfg.saltar_mismo_contenido = true; }
             if f("simular") { cfg.dry_run = true; }
+            let ex = |k: &str| a.extra.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+            if let Some(r) = ex("excluir") {
+                if let Err(e) = organizador_core::regex_wizard::compilar(&r, false) { err(&format!("--excluir: expresión no válida: {e}")); return 2; }
+                cfg.regex_excluir = r;
+            }
+            if let Some(r) = ex("renombrar-busca") {
+                if let Err(e) = organizador_core::regex_wizard::compilar(&r, false) { err(&format!("--renombrar-busca: expresión no válida: {e}")); return 2; }
+                cfg.ren_regex_busca = r;
+            }
+            if let Some(r) = ex("renombrar-reemplaza") { cfg.ren_regex_reemplaza = r; }
+            if let Some(m) = ex("mascara-incluir") { cfg.mascara_incluir = m; }
+            if let Some(m) = ex("mascara-excluir") { cfg.mascara_excluir = m; }
+            for (k, dst) in [("tam-min", 0), ("tam-max", 1)] {
+                if let Some(v) = ex(k) {
+                    if v.replace(',', ".").parse::<f64>().is_err() { err(&format!("--{k}: debe ser un número de MB")); return 2; }
+                    if dst == 0 { cfg.filtro_tamano_min = v } else { cfg.filtro_tamano_max = v }
+                }
+            }
             if let Some(c) = &a.colision {
                 if c != "omitir" && c != "renombrar" { err("--colision: omitir o renombrar"); return 2; }
                 cfg.colision = c.clone();
@@ -220,6 +250,35 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
                 grupos.len(), liberable as f64 / 1_048_576.0, m.ficheros, m.hasheados, m.desde_cache, m.tiempo_ms));
             0
         }
+        "regex" => {
+            use organizador_core::regex_wizard as rw;
+            let sub = a.pos.first().cloned().unwrap_or_default();
+            match sub.as_str() {
+                "bloques" => { for b in rw::BLOQUES { out(b); } out(&format!("Campos: {}", rw::CAMPOS.join(", "))); 0 }
+                "bloque" => {
+                    let (Some(n), v) = (a.pos.get(1), a.pos.get(2).cloned().unwrap_or_default()) else { err("regex bloque NOMBRE [VALOR]"); return 2 };
+                    match rw::bloque(n, &v) { Some(x) => { out(&x); 0 } None => { err(&format!("Bloque desconocido. Disponibles: {}", rw::BLOQUES.join(", "))); 2 } }
+                }
+                "combinar" => {
+                    if a.pos.len() < 3 { err("regex combinar y|o|no PATRON_A [PATRON_B]"); return 2; }
+                    match rw::combinar(&a.pos[1], &a.pos[2], a.pos.get(3).map(|x| x.as_str()).unwrap_or("")) { Some(x) => { out(&x); 0 } None => { err("Operador: y, o, no"); 2 } }
+                }
+                "probar" => {
+                    let Some(expr) = a.pos.get(1).cloned() else { err("regex probar PATRON [--campo C] [--sensible] DIR..."); return 2 };
+                    let campo = a.extra.iter().rev().find(|(n, _)| n == "campo").map(|(_, v)| v.clone()).unwrap_or_else(|| "nombre_archivo".into());
+                    if !rw::CAMPOS.contains(&campo.as_str()) { err(&format!("--campo: {}", rw::CAMPOS.join(", "))); return 2; }
+                    let dirs: Vec<String> = a.pos.iter().skip(2).cloned().collect();
+                    if dirs.is_empty() { err("regex probar necesita al menos una carpeta de muestra"); return 2; }
+                    let m = rw::muestra(&dirs, 5000);
+                    let v = rw::vista_previa(&expr, &campo, !f("sensible"), &m, 300);
+                    if let Some(e) = v.error { err(&format!("❌ Expresión no válida: {e}")); return 1; }
+                    for r in &v.filas { out(&format!("{} {}  [{}]", if r.coincide { "✅" } else { "—" }, r.nombre, r.valor)); }
+                    out(&format!("{} de {} ficheros coinciden.", v.coinciden, v.total));
+                    0
+                }
+                _ => { err(&format!("regex necesita: bloques | bloque | combinar | probar\n\n{AYUDA}")); 2 }
+            }
+        }
         "cancelar-apagado" => match organizador_core::apagado::cancelar() { Ok(()) => { out("Apagado cancelado (si había uno programado)."); 0 } Err(e) => { err(&format!("No se pudo cancelar: {e}")); 1 } },
         "sesion" => {
             use organizador_core::sessions::{DiskRef, GestorSesiones, Session};
@@ -237,6 +296,7 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
                     if nombre.is_empty() || a.origen.is_empty() || a.destino.is_empty() { err(&format!("sesion guardar NOMBRE --origen DIR --destino DIR [opciones]\n\n{AYUDA}")); return 2; }
                     let mut op: Vec<String> = a.flags.iter().filter(|x| *x != "mover" && *x != "apagar-al-terminar").map(|x| format!("--{x}")).collect();
                     if f("mover") { out("ℹ️ --mover no se guarda en la sesión: al usarla tendrás que añadirlo a propósito (sesion usar NOMBRE --mover)."); }
+                    for (k, v) in a.extra.iter().filter(|(k, _)| k != "campo") { op.push(format!("--{k}")); op.push(v.clone()); }
                     if let Some(p) = &a.patron { op.push("--patron".into()); op.push(p.clone()); }
                     if let Some(c) = &a.colision { op.push("--colision".into()); op.push(c.clone()); }
                     let s = Session { name: nombre.clone(), origenes: a.origen.iter().map(|p| DiskRef::desde_ruta(p)).collect(), destinos: a.destino.iter().map(|p| DiskRef::desde_ruta(p)).collect(), opciones: op, ..Default::default() };

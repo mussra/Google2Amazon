@@ -183,6 +183,18 @@ fn atender(mut c: TcpStream, st: Arc<Estado>) -> Option<()> {
             let v: Vec<Value> = g.sesiones().iter().map(|s| json!({"name": s.name, "origenes": s.origenes.len(), "destinos": s.destinos.len()})).collect();
             json_resp(&mut c, json!({"sesiones": v}));
         }
+        ("POST", "/api/regex") => {
+            use organizador_core::regex_wizard as rw;
+            let v: Value = serde_json::from_slice(&req.cuerpo).unwrap_or(Value::Null);
+            let expr = v.get("expr").and_then(|x| x.as_str()).unwrap_or("");
+            let campo = v.get("campo").and_then(|x| x.as_str()).unwrap_or("nombre_archivo");
+            let ig = v.get("ignorar").and_then(|x| x.as_bool()).unwrap_or(true);
+            let dirs: Vec<String> = v.get("dirs").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default();
+            let m = rw::muestra(&dirs, 5000);
+            let r = rw::vista_previa(expr, campo, ig, &m, 300);
+            let filas: Vec<Value> = r.filas.iter().map(|f| json!({"nombre": f.nombre, "valor": f.valor, "coincide": f.coincide})).collect();
+            json_resp(&mut c, json!({"error": r.error, "filas": filas, "coinciden": r.coinciden, "total": r.total}));
+        }
         ("POST", "/api/plan") => {
             let ruta = std::env::temp_dir().join(format!("organizador_plan_{}.json", aleatorio()));
             let ok = serde_json::from_slice::<Value>(&req.cuerpo).map(|v| v.is_array()).unwrap_or(false) && std::fs::write(&ruta, &req.cuerpo).is_ok();
@@ -232,7 +244,7 @@ fn lanzar(st: &Arc<Estado>, v: Value) -> Value {
         v.get("args").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default()
     };
     match args.first().map(|s| s.as_str()) {
-        Some("copiar" | "sesion" | "cancelar-apagado" | "duplicados" | "borrar-duplicados" | "espejo" | "version" | "ayuda" | "help") => {}
+        Some("copiar" | "regex" | "sesion" | "cancelar-apagado" | "duplicados" | "borrar-duplicados" | "espejo" | "version" | "ayuda" | "help") => {}
         _ => return json!({"ok": false, "error": "Comando no disponible aquí. Escribe «ayuda» para ver los comandos."}),
     }
     let mut args = args;

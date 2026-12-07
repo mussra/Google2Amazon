@@ -59,3 +59,59 @@ fn apagado_no_se_pide_en_simulacion() {
     assert_eq!(c, 0);
     assert!(l.contains("No se apaga"), "{l}");
 }
+
+fn muestra(d: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let o = d.join("o");
+    std::fs::create_dir_all(&o).unwrap();
+    std::fs::write(o.join("foto.jpg"), "uno").unwrap();
+    std::fs::write(o.join("foto_copia.jpg"), "dos").unwrap();
+    std::fs::write(o.join("grande.jpg"), vec![1u8; 2_000_000]).unwrap();
+    (o, d.join("t"))
+}
+
+#[test]
+fn excluir_con_lookahead_estilo_python() {
+    let d = tempfile::tempdir().unwrap();
+    let (o, t) = muestra(d.path());
+    // excluye todo lo que NO contenga "copia" (usa lookahead)
+    let (c, l) = correr(&["copiar", "--origen", o.to_str().unwrap(), "--destino", t.to_str().unwrap(), "--excluir", "^(?!.*copia)"]);
+    assert_eq!(c, 0, "{l}");
+    assert!(t.join("foto_copia.jpg").exists() && !t.join("foto.jpg").exists() && !t.join("grande.jpg").exists());
+}
+
+#[test]
+fn filtros_de_tamano_y_mascaras() {
+    let d = tempfile::tempdir().unwrap();
+    let (o, t) = muestra(d.path());
+    let (c, _) = correr(&["copiar", "--origen", o.to_str().unwrap(), "--destino", t.to_str().unwrap(), "--tam-max", "1"]);
+    assert_eq!(c, 0);
+    assert!(t.join("foto.jpg").exists() && !t.join("grande.jpg").exists());
+    let t2 = d.path().join("t2");
+    correr(&["copiar", "--origen", o.to_str().unwrap(), "--destino", t2.to_str().unwrap(), "--mascara-excluir", "*copia*;grande*"]);
+    assert!(t2.join("foto.jpg").exists() && !t2.join("foto_copia.jpg").exists() && !t2.join("grande.jpg").exists());
+    assert_eq!(correr(&["copiar", "--origen", o.to_str().unwrap(), "--destino", t2.to_str().unwrap(), "--tam-min", "abc"]).0, 2);
+}
+
+#[test]
+fn regex_invalida_en_copiar_se_rechaza_sin_copiar() {
+    let d = tempfile::tempdir().unwrap();
+    let (o, t) = muestra(d.path());
+    let (c, l) = correr(&["copiar", "--origen", o.to_str().unwrap(), "--destino", t.to_str().unwrap(), "--excluir", "("]);
+    assert_eq!(c, 2, "{l}");
+    assert!(!t.exists(), "no debe crear nada con una expresión no válida");
+}
+
+#[test]
+fn regex_probar_bloque_y_combinar() {
+    let d = tempfile::tempdir().unwrap();
+    let (o, _) = muestra(d.path());
+    let (c, l) = correr(&["regex", "probar", "^foto", o.to_str().unwrap()]);
+    assert_eq!(c, 0);
+    assert!(l.contains("2 de 3 ficheros coinciden"), "{l}");
+    assert_eq!(correr(&["regex", "probar", "(", o.to_str().unwrap()]).0, 1);
+    let (_, l) = correr(&["regex", "bloque", "Empieza por", "IMG"]);
+    assert_eq!(l.trim(), "^IMG");
+    let (_, l) = correr(&["regex", "combinar", "o", "a", "b"]);
+    assert_eq!(l.trim(), "a|b");
+    assert_eq!(correr(&["regex", "bloque", "Nada"]).0, 2);
+}

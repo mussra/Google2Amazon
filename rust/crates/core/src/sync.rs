@@ -104,7 +104,7 @@ pub struct SyncEngine {
     pub destino: PathBuf,
     pub destinos_extra: Vec<PathBuf>,
     mascara: MaskFilter,
-    regex_excluir: Option<Regex>,
+    regex_excluir: Option<fancy_regex::Regex>,
     indice_dest: Option<HashMap<u64, Vec<PathBuf>>>,
     hash_dest: HashMap<PathBuf, String>,
     pub activo: Arc<AtomicBool>,
@@ -131,7 +131,7 @@ impl SyncEngine {
             .map(|l| resolver_ruta(Path::new(l)))
             .collect();
         let mascara = MaskFilter::new(&cfg.mascara_incluir, &cfg.mascara_excluir);
-        let regex_excluir = if cfg.regex_excluir.is_empty() { None } else { Regex::new(&cfg.regex_excluir).ok() };
+        let regex_excluir = if cfg.regex_excluir.is_empty() { None } else { fancy_regex::Regex::new(&cfg.regex_excluir).ok() };
         let mut e = Self {
             cfg,
             origen,
@@ -216,7 +216,7 @@ impl SyncEngine {
             return false;
         }
         if let Some(re) = &self.regex_excluir {
-            if re.is_match(&nombre) {
+            if re.is_match(&nombre).unwrap_or(false) {
                 return false;
             }
         }

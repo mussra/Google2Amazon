@@ -9,8 +9,8 @@ android {
         applicationId 'es.organizador.poc'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '0.1-poc'
+        versionCode 2
+        versionName '0.2-poc'
     }
     buildTypes { release { minifyEnabled false } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }

@@ -27,12 +27,15 @@ class MainActivity : Activity() {
         val token = campo("Token", p.getString("token", "") ?: "")
         val disp = campo("Nombre de este móvil", p.getString("disp", Build.MODEL) ?: Build.MODEL)
         val carpeta = campo("Carpeta a copiar", p.getString("carpeta", "/sdcard/POC_copia") ?: "/sdcard/POC_copia")
+        val buscar = Button(this).apply { text = "🔍 Buscar PC en la red" }.also { col.addView(it) }
+        buscar.setOnClickListener { buscarPc(host, buscar) }
         boton = Button(this).apply { text = "Copiar ahora" }.also { col.addView(it) }
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).also { col.addView(it) }
         log = TextView(this).apply { textSize = 12f }
         col.addView(ScrollView(this).apply { addView(log) }, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(col)
 
+        if (host.text.isBlank()) buscarPc(host, buscar)
         boton.setOnClickListener {
             if (up != null) { up?.cancelado = true; return@setOnClickListener }
             if (!permiso()) return@setOnClickListener
@@ -52,6 +55,35 @@ class MainActivity : Activity() {
                 runOnUiThread { up = null; boton.text = "Copiar ahora" }
             }.start()
         }
+    }
+
+    /** Directed broadcast de la subred WiFi (algunas redes descartan 255.255.255.255). */
+    private fun difusionSubred(): String? {
+        return try {
+            @Suppress("DEPRECATION")
+            val d = (applicationContext.getSystemService(WIFI_SERVICE) as android.net.wifi.WifiManager).dhcpInfo
+            if (d == null || d.ipAddress == 0) null else {
+                val b = (d.ipAddress and d.netmask) or d.netmask.inv()
+                "${b and 0xff}.${(b shr 8) and 0xff}.${(b shr 16) and 0xff}.${(b shr 24) and 0xff}"
+            }
+        } catch (e: Exception) { null }
+    }
+
+    private fun buscarPc(host: EditText, btn: Button) {
+        btn.isEnabled = false; btn.text = "Buscando..."
+        Thread {
+            val destinos = listOfNotNull("255.255.255.255", difusionSubred())
+            val r = try { Discovery.buscar(destinos = destinos) } catch (e: Exception) { emptyList() }
+            runOnUiThread {
+                btn.isEnabled = true; btn.text = "🔍 Buscar PC en la red"
+                when {
+                    r.isEmpty() -> escribir("No se encontró ningún receptor. Comprueba que está abierto en el PC, que el móvil está en el mismo WiFi y que el firewall permite Python (UDP 8766). Puedes escribir IP:puerto a mano.")
+                    r.size == 1 -> { host.setText(r[0].hostPuerto); escribir("Encontrado: ${r[0]}") }
+                    else -> android.app.AlertDialog.Builder(this).setTitle("Elige el PC")
+                        .setItems(r.map { it.toString() }.toTypedArray()) { _, i -> host.setText(r[i].hostPuerto); escribir("Elegido: ${r[i]}") }.show()
+                }
+            }
+        }.start()
     }
 
     private fun permiso(): Boolean {

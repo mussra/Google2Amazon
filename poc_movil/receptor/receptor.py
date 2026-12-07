@@ -246,6 +246,39 @@ def crear_servidor(destino: Path, token: str, host: str = "0.0.0.0", puerto: int
     return srv
 
 
+PUERTO_DESCUBRIMIENTO = 8766
+CONSULTA = b"CPOC1?"
+
+
+def iniciar_descubrimiento(puerto_http: int, nombre: str | None = None,
+                           puerto_udp: int = PUERTO_DESCUBRIMIENTO, host: str = "0.0.0.0"):
+    """Responde a las consultas UDP de las apps ("¿hay algún receptor?") con
+    {"n": nombre, "p": puerto_http}. No incluye el token: solo dice que está aquí.
+    Devuelve (socket, hilo); el puerto real UDP queda en socket.getsockname()[1]."""
+    import socket
+    nombre = limpiar_dispositivo(nombre or socket.gethostname())
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind((host, puerto_udp))
+    respuesta = json.dumps({"app": "copia-poc", "v": 1, "n": nombre, "p": puerto_http}).encode()
+
+    def bucle():
+        while True:
+            try:
+                datos, addr = sock.recvfrom(256)
+            except OSError:
+                return
+            if datos.strip() == CONSULTA:
+                try:
+                    sock.sendto(respuesta, addr)
+                except OSError:
+                    pass
+
+    t = threading.Thread(target=bucle, daemon=True)
+    t.start()
+    return sock, t
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Receptor POC de copias de móvil")
     ap.add_argument("--destino", required=True)
@@ -255,6 +288,11 @@ def main() -> None:
     if len(a.token) < 8:
         raise SystemExit("el token debe tener al menos 8 caracteres")
     srv = crear_servidor(Path(a.destino), a.token, puerto=a.puerto)
+    try:
+        iniciar_descubrimiento(a.puerto)
+        print(f"Autodescubrimiento activo (UDP {PUERTO_DESCUBRIMIENTO}): la app puede encontrar este PC.")
+    except OSError as exc:
+        print(f"Aviso: sin autodescubrimiento ({exc}). La app tendrá que usar IP:puerto a mano.")
     import socket
     ips = {i[4][0] for i in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)}
     print(f"Receptor escuchando en puerto {a.puerto}. IPs: {', '.join(sorted(ips))}")

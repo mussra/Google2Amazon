@@ -20,12 +20,16 @@ class UploaderE2ETest {
         File(origen, "vacio.txt").writeBytes(ByteArray(0))
         File(origen, "con espacios & raros.txt").writeText("x")
         val port = 18900 + (System.nanoTime() % 100).toInt()
+        val udp = 8766
         val pb = ProcessBuilder("python3", "-m", "poc_movil.receptor.receptor", "--destino", destino.path,
             "--token", "secreto123", "--puerto", "$port").directory(repo).redirectErrorStream(true)
         val proc = pb.start()
         try {
             Thread.sleep(1500)
             val logs = mutableListOf<String>()
+            val hallados = Discovery.buscar(timeoutMs = 1500, destinos = listOf("127.0.0.1"), puertoUdp = udp)
+            assertEquals(hallados.toString(), 1, hallados.size)
+            assertEquals("127.0.0.1:$port", hallados[0].hostPuerto)
             val u = Uploader("http://127.0.0.1:$port", "secreto123", "PixelTest", { logs += it }, { _, _ -> })
             assertTrue(u.ping())
             u.ejecutar(origen)

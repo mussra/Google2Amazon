@@ -114,5 +114,26 @@ class T(Base):
         self.assertEqual(res, [200] * 8)
 
 
+class Descubrimiento(unittest.TestCase):
+    def test_responde_a_consulta_y_no_a_otra_cosa(self):
+        import socket
+        from poc_movil.receptor.receptor import iniciar_descubrimiento, CONSULTA
+        sock, _ = iniciar_descubrimiento(8765, "Mi PC", puerto_udp=0, host="127.0.0.1")
+        puerto = sock.getsockname()[1]
+        c = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); c.settimeout(2)
+        try:
+            c.sendto(b"basura", ("127.0.0.1", puerto))
+            c.sendto(CONSULTA, ("127.0.0.1", puerto))
+            datos, _ = c.recvfrom(512)
+            r = json.loads(datos)
+            self.assertEqual((r["n"], r["p"], r["app"]), ("Mi PC", 8765, "copia-poc"))
+            self.assertNotIn("token", datos.decode().lower())
+            c.settimeout(0.3)
+            with self.assertRaises(socket.timeout):
+                c.recvfrom(512)  # la basura no recibió respuesta
+        finally:
+            c.close(); sock.close()
+
+
 if __name__ == "__main__":
     unittest.main()

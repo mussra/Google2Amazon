@@ -7,6 +7,9 @@ PC: `python3 -m poc_movil.receptor.receptor --destino D:\Copias --token UNA_CLAV
 Móvil: instalar `CopiaPOC-debug.apk` (permitir fuentes desconocidas), escribir IP:puerto, token, nombre del móvil y carpeta (por defecto /sdcard/POC_copia), conceder "Acceso a todos los archivos" y pulsar **Copiar ahora**.
 Los ficheros quedan en `destino/<nombre del móvil>/...`. Se vuelve a pulsar sin problema: lo ya copiado se salta.
 
+## Autodescubrimiento
+El receptor responde por UDP 8766 a la consulta de la app (no envía el token). La app abre buscando sola si no hay IP guardada; botón **Buscar PC en la red**; el campo IP:puerto sigue como respaldo. Si no encuentra nada: mismo WiFi, firewall de Windows permitiendo Python (privada, UDP+TCP) y que el router no aísle clientes (AP isolation).
+
 ## Qué valida
 Permiso de todos los archivos en Android 17, subida por WiFi con SHA-256 comprobado por el receptor, idempotencia, no pisar, vacíos, nombres con espacios/acentos, reintentos, velocidad real (se ve en el log).
 

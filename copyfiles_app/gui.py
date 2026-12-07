@@ -25,7 +25,7 @@ from .duplicate_engine import DuplicateEngine, DuplicateOptions
 from .localization import Translator
 from .models import AppConfig
 from .persistence import HashCache, HistoryManager
-from .sync_engine import SyncEngine
+from .sync_engine import SyncEngine, SyncEngineMulti
 from .android_dialog import AndroidImportDialog
 from .motor_dialog import MotorDialog
 from .dup_rules import decidir_grupo, parsear_reglas, ReglaInvalida
@@ -570,10 +570,11 @@ class CopyFilesApp:
             android_roots=self.config.android_roots, android_hilos=self.config.android_hilos,
             android_verificar_hash=self.config.android_verificar_hash,
             android_borrar_tras_verificar=self.config.android_borrar_tras_verificar,
+            origenes_extra=self.config.origenes_extra, saltar_mismo_contenido=self.config.saltar_mismo_contenido,
             destinos_extra=self.config.destinos_extra, verificar_copia=self.config.verificar_copia,
             mascara_incluir=self.config.mascara_incluir, mascara_excluir=self.config.mascara_excluir,
             dup_modo_criba=self.config.dup_modo_criba, dup_hash_parcial=self.config.dup_hash_parcial,
-            dup_reglas=self.config.dup_reglas, dup_proteger_regex=self.config.dup_proteger_regex,
+            dup_reglas=self.config.dup_reglas, dup_incluir_vacios=self.config.dup_incluir_vacios, dup_proteger_regex=self.config.dup_proteger_regex,
             espejo_borrar_sobrantes=self.config.espejo_borrar_sobrantes,
             espejo_comparar=self.config.espejo_comparar,
         )
@@ -623,7 +624,8 @@ class CopyFilesApp:
         self.contador_archivos = 0
         self.bytes_processed = 0
         self.progress_bar.set(0)
-        self.sync_engine = SyncEngine(cfg, self._agregar_log, self._actualizar_progreso, history=self.history)
+        motor_cls = SyncEngineMulti if cfg.origenes_extra.strip() else SyncEngine
+        self.sync_engine = motor_cls(cfg, self._agregar_log, self._actualizar_progreso, history=self.history)
         self.sync_engine.activo = True
         self.btn_lanzar.configure(text=self.t("btn_detener"), fg_color="#b71c1c", hover_color="#c62828")
         self.lbl_estado.configure(text=self.t("lbl_estado_on"))
@@ -686,7 +688,7 @@ class CopyFilesApp:
             incluir_docs=self.chk_docs_var.get(), incluir_otros=self.chk_otros_var.get(),
             filtrar_por_nombre=self.chk_dup_nombre_var.get(), filtrar_por_tamano=self.chk_dup_tamano_var.get(),
             max_hilos=hilos, modo_criba=self.config.dup_modo_criba,
-            hash_parcial=self.config.dup_hash_parcial,
+            hash_parcial=self.config.dup_hash_parcial, incluir_vacios=self.config.dup_incluir_vacios,
             mascara_incluir=self.config.mascara_incluir, mascara_excluir=self.config.mascara_excluir,
         )
 

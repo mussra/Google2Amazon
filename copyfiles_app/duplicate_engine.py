@@ -43,7 +43,11 @@ class DuplicateOptions:
     hash_parcial: bool = True  # en modo "tamano": pre-hash de primeros/últimos 64 KB
     mascara_incluir: str = ""
     mascara_excluir: str = ""
-    tamano_min_bytes: int = 1  # ignora ficheros menores (0 = incluir vacíos no, siempre >0)
+    tamano_min_bytes: int = 1  # ignora ficheros menores que esto
+    # Los ficheros vacíos (0 bytes) son todos "idénticos": por defecto se ignoran
+    # (borrarlos como duplicados no libera nada y puede romper marcadores .nomedia,
+    # __init__.py...). Con True forman un grupo de duplicados más.
+    incluir_vacios: bool = False
 
 
 @dataclass
@@ -110,7 +114,10 @@ class DuplicateEngine:
                         if not mascara.acepta(nombre):
                             continue
                         stat = os.stat(ruta_completa)
-                        if stat.st_size <= 0 or stat.st_size < opts.tamano_min_bytes:
+                        if stat.st_size == 0:
+                            if not opts.incluir_vacios:
+                                continue
+                        elif stat.st_size < opts.tamano_min_bytes:
                             continue
                         unidad = os.path.splitdrive(ruta_completa)[0] or "/"
                         archivos_por_unidad.setdefault(unidad, []).append(ruta_completa)

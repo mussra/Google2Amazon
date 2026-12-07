@@ -26,6 +26,14 @@ class MotorDialog(ctk.CTkToplevel):
         sc = ctk.CTkScrollableFrame(self)
         sc.pack(fill="both", expand=True, padx=8, pady=8)
 
+        ctk.CTkLabel(sc, text="Varios orígenes hacia un destino (orígenes adicionales, uno por línea)",
+                     font=("Segoe UI", 12, "bold")).pack(anchor="w", padx=8, pady=(8, 2))
+        self.txt_orig_extra = ctk.CTkTextbox(sc, height=50)
+        self.txt_orig_extra.pack(fill="x", padx=8)
+        self.txt_orig_extra.insert("1.0", c.origenes_extra)
+        self.var_mismo = ctk.BooleanVar(value=c.saltar_mismo_contenido)
+        ctk.CTkCheckBox(sc, text="No copiar si el destino ya tiene un fichero idéntico (aunque se llame distinto)",
+                        variable=self.var_mismo).pack(anchor="w", padx=16, pady=2)
         ctk.CTkLabel(sc, text="Copia múltiple (destinos adicionales, uno por línea)",
                      font=("Segoe UI", 12, "bold")).pack(anchor="w", padx=8, pady=(8, 2))
         self.txt_extra = ctk.CTkTextbox(sc, height=60)
@@ -82,6 +90,9 @@ class MotorDialog(ctk.CTkToplevel):
         ctk.CTkCheckBox(fd, text="Comparar cabecera y cola antes del hash completo",
                         variable=self.var_parcial).pack(side="left", padx=8)
 
+        self.var_vacios = ctk.BooleanVar(value=c.dup_incluir_vacios)
+        ctk.CTkCheckBox(sc, text="Tratar los ficheros vacíos (0 bytes) como duplicados entre sí",
+                        variable=self.var_vacios).pack(anchor="w", padx=16, pady=2)
         ctk.CTkLabel(sc, text="Reglas para elegir qué copia se queda (una por línea; las primeras mandan).\n"
                               "Tipos: preferir_ruta: REGEX, evitar_ruta: REGEX, preferir_nombre: REGEX, "
                               "evitar_nombre: REGEX, mas_antiguo, mas_reciente, nombre_mas_corto, "
@@ -121,6 +132,8 @@ class MotorDialog(ctk.CTkToplevel):
             messagebox.showerror("Regex de protección", err, parent=self)
             return False
         c = self.app.config
+        c.origenes_extra = self.txt_orig_extra.get("1.0", "end").strip()
+        c.saltar_mismo_contenido = bool(self.var_mismo.get())
         c.destinos_extra = self.txt_extra.get("1.0", "end").strip()
         c.verificar_copia = self.cmb_ver.get()
         c.mascara_incluir = self.ent_inc.get().strip()
@@ -129,6 +142,7 @@ class MotorDialog(ctk.CTkToplevel):
         c.espejo_borrar_sobrantes = bool(self.var_borrar.get())
         c.dup_modo_criba = self.cmb_criba.get()
         c.dup_hash_parcial = bool(self.var_parcial.get())
+        c.dup_incluir_vacios = bool(self.var_vacios.get())
         c.dup_reglas = self.txt_reglas.get("1.0", "end").strip()
         c.dup_proteger_regex = self.ent_prot.get().strip()
         c.save()

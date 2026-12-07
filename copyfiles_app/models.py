@@ -45,12 +45,15 @@ class AppConfig:
     filtro_tamano_max: str = ""
 
     # Motor reforzado
+    origenes_extra: str = ""            # más carpetas origen, una por línea (varios discos -> uno)
+    saltar_mismo_contenido: bool = False  # no copiar si el destino ya tiene un fichero idéntico (cualquier nombre)
     destinos_extra: str = ""            # más carpetas destino, una por línea (copia múltiple)
     verificar_copia: str = "tamano"     # "tamano" | "hash" (SHA-256 origen vs destino)
     mascara_incluir: str = ""           # globs separados por ';' (vacío = todo)
     mascara_excluir: str = ""
     dup_modo_criba: str = "tamano"      # "tamano" | "completo" (hashear todo)
     dup_hash_parcial: bool = True
+    dup_incluir_vacios: bool = False    # ficheros de 0 bytes como duplicados entre sí
     dup_reglas: str = ""                # una regla por línea, ver dup_rules.py
     dup_proteger_regex: str = ""
     espejo_borrar_sobrantes: bool = False  # APAGADO por defecto

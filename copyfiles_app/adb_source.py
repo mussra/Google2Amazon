@@ -195,8 +195,34 @@ class AdbClient:
     def pull(self, serial: str, remote: str, local: Path) -> None:
         self._run(["pull", "-a", remote, str(local)], serial, timeout=3600)
 
+    def push(self, serial: str, local: Path, remote: str) -> None:
+        self._run(["push", "-a", str(local), remote], serial, timeout=3600)
+
+    def mkdir_remote(self, serial: str, remote_dir: str) -> None:
+        self._run(["shell", f"mkdir -p {shlex.quote(remote_dir)}"], serial, timeout=60)
+
+    def move_remote(self, serial: str, origen: str, destino: str) -> None:
+        self._run(["shell", f"mv {shlex.quote(origen)} {shlex.quote(destino)}"], serial, timeout=60)
+
     def remove(self, serial: str, remote: str) -> None:
         self._run(["shell", f"rm -f {shlex.quote(remote)}"], serial, timeout=60)
+
+
+def staging_raiz_para(destino: str | Path) -> Path:
+    """Carpeta de volcado de los móviles: HERMANA del destino (misma unidad,
+    pero fuera de él, para que el motor de copia no la confunda con el
+    destino). Falla si el destino es la raíz de una unidad."""
+    d = Path(destino).resolve()
+    if d.parent == d:
+        raise AdbError("El destino es la raíz de una unidad: elige una carpeta (p. ej. D:\\Fotos).")
+    return d.parent / f"{d.name}_android_staging"
+
+
+def carpeta_staging(base: Path, serial: str) -> Path:
+    """Subcarpeta propia de cada móvil dentro del staging: dos móviles con
+    la misma estructura (DCIM/Camera/IMG_0001.jpg) no se pisan."""
+    limpio = re.sub(r"[^A-Za-z0-9._-]", "_", serial) or "movil"
+    return Path(base) / limpio
 
 
 def sha256_local(path: Path, bloque: int = 1024 * 1024) -> str:
@@ -385,3 +411,93 @@ class AndroidImporter:
             with self._lock:
                 self._guardar_checkpoint()
             self.activo = False
+
+
+class AndroidExporter:
+    """Envía una carpeta del PC a un móvil (adb push) sin pisar nada:
+    lo que ya existe igual se salta, lo que existe distinto se sube con
+    otro nombre, y cada fichero se verifica (tamaño y, opcional, SHA-256)."""
+
+    def __init__(self, client: AdbClient, serial: str, local_root: Path, remote_root: str,
+                 on_log: LogCallback, verificar_hash: bool = True, reintentos: int = 2):
+        self.client = client
+        self.serial = serial
+        self.local_root = Path(local_root)
+        self.remote_root = remote_root.rstrip("/") or "/sdcard"
+        self.on_log = on_log
+        self.verificar_hash = verificar_hash
+        self.reintentos = reintentos
+        self.activo = False
+        self.resumen = {"enviados": 0, "iguales": 0, "renombrados": 0, "errores": 0}
+
+    def _nombre_libre(self, remoto: str, existentes: set[str]) -> str:
+        p = PurePosixPath(remoto)
+        n = 1
+        while True:
+            cand = str(p.with_name(f"{p.stem}_{n}{p.suffix}"))
+            if cand not in existentes:
+                return cand
+            n += 1
+
+    def iniciar(self) -> dict:
+        self.activo = True
+        try:
+            existentes = {f.path: f for f in self.client.list_files(self.serial, [self.remote_root])}
+        except AdbError as exc:
+            self.on_log(f"❌ {exc}", "error")
+            self.resumen["errores"] += 1
+            return self.resumen
+        for dirpath, _, nombres in os.walk(self.local_root):
+            for nombre in sorted(nombres):
+                if not self.activo:
+                    return self.resumen
+                local = Path(dirpath) / nombre
+                rel = local.relative_to(self.local_root).as_posix()
+                remoto = f"{self.remote_root}/{rel}"
+                try:
+                    tam = local.stat().st_size
+                    ya = existentes.get(remoto)
+                    if ya is not None:
+                        igual = ya.size == tam and (
+                            not self.verificar_hash or
+                            self.client.remote_sha256(self.serial, remoto) == sha256_local(local))
+                        if igual:
+                            self.resumen["iguales"] += 1
+                            self.on_log(f"⏭️ ya está igual en el móvil: {rel}", "info")
+                            continue
+                        remoto = self._nombre_libre(remoto, set(existentes))
+                        self.resumen["renombrados"] += 1
+                    self._enviar(local, remoto, tam)
+                    existentes[remoto] = RemoteFile(remoto, tam, 0)
+                    self.resumen["enviados"] += 1
+                    self.on_log(f"✅ {rel} -> {remoto}", "ok")
+                except (AdbError, OSError) as exc:
+                    self.resumen["errores"] += 1
+                    self.on_log(f"❌ {rel}: {exc}", "error")
+        self.activo = False
+        return self.resumen
+
+    def _enviar(self, local: Path, remoto: str, tam: int) -> None:
+        tmp = remoto + ".part"
+        ultimo: Exception | None = None
+        for _ in range(self.reintentos):
+            try:
+                self.client.mkdir_remote(self.serial, str(PurePosixPath(remoto).parent))
+                self.client.push(self.serial, local, tmp)
+                stat = self.client.list_files(self.serial, [tmp])
+                if not stat or stat[0].size != tam:
+                    raise AdbError("Tamaño distinto en el móvil tras enviar")
+                if self.verificar_hash and self.client.remote_sha256(self.serial, tmp) != sha256_local(local):
+                    raise AdbError("El SHA-256 no coincide en el móvil")
+                self.client.move_remote(self.serial, tmp, remoto)
+                return
+            except AdbError as exc:
+                ultimo = exc
+                try:
+                    self.client.remove(self.serial, tmp)
+                except AdbError:
+                    pass
+        raise AdbError(str(ultimo))
+
+    def detener(self) -> None:
+        self.activo = False

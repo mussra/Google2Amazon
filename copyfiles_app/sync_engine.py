@@ -58,6 +58,8 @@ class SyncEngine:
         self.destinos_extra = [Path(l.strip()).resolve()
                                for l in (config.destinos_extra or "").splitlines() if l.strip()]
 
+        self._indice_dest: dict[int, list[Path]] | None = None
+        self._hash_dest: dict[Path, str] = {}
         self.activo = False
         self._completados: set[str] = set()
         self._seq_lock = threading.Lock()
@@ -243,6 +245,47 @@ class SyncEngine:
         if not self._identicos(origen, destino, modo):
             raise OSError(f"Verificación fallida ({modo}) en {destino}")
 
+    def _indexar_destino(self) -> None:
+        """Índice tamaño -> ficheros del destino (una sola vez). Los ficheros
+        vacíos no se indexan: nombre y existencia importan más que contenido."""
+        self._indice_dest = {}
+        if not self.destino.exists():
+            return
+        for raiz, _, nombres in os.walk(self.destino):
+            for n in nombres:
+                p = Path(raiz) / n
+                try:
+                    t = p.stat().st_size
+                except OSError:
+                    continue
+                if t > 0:
+                    self._indice_dest.setdefault(t, []).append(p)
+
+    def _buscar_mismo_contenido(self, archivo: Path) -> Path | None:
+        if self._indice_dest is None:
+            self._indexar_destino()
+        try:
+            t = archivo.stat().st_size
+        except OSError:
+            return None
+        cands = self._indice_dest.get(t, []) if t > 0 else []
+        if not cands:
+            return None
+        h = _sha256(archivo)
+        for c in cands:
+            if c not in self._hash_dest:
+                try:
+                    self._hash_dest[c] = _sha256(c)
+                except OSError:
+                    continue
+            if self._hash_dest[c] == h:
+                return c
+        return None
+
+    def _anotar_en_indice(self, ruta: Path, tamano: int) -> None:
+        if self._indice_dest is not None and tamano > 0:
+            self._indice_dest.setdefault(tamano, []).append(ruta)
+
     def validar_destinos(self) -> str | None:
         """Mensaje de error si la configuración de destinos es peligrosa."""
         todos = [self.destino] + self.destinos_extra
@@ -370,6 +413,20 @@ class SyncEngine:
             ruta_destino = carpeta_destino / f"{nuevo_nombre_stem}{ext}"
             ya_copiado = (ruta_destino.exists() and not self.cfg.dry_run
                           and self._identicos(archivo, ruta_destino, "hash"))
+            if (not ya_copiado and self.cfg.saltar_mismo_contenido and not self.cfg.dry_run):
+                igual = self._buscar_mismo_contenido(archivo)
+                if igual is not None:
+                    ruta_destino, ya_copiado = igual, True
+                    carpeta_destino = igual.parent
+            if ruta_destino.exists() and not self.cfg.dry_run and not ya_copiado \
+                    and self.cfg.colision != "omitir":
+                # Colisión de nombre con contenido distinto: antes de crear una copia
+                # renombrada, mirar si ya hay una idéntica en el destino (p. ej. de una
+                # ejecución anterior); así repetir la copia no multiplica ficheros.
+                igual = self._buscar_mismo_contenido(archivo)
+                if igual is not None:
+                    ruta_destino, ya_copiado = igual, True
+                    carpeta_destino = igual.parent
             if ruta_destino.exists() and not self.cfg.dry_run and not ya_copiado:
                 if self.cfg.colision == "omitir":
                     self.on_log(f"⏭️ OMITIDO: {archivo.name}", "info")
@@ -384,11 +441,14 @@ class SyncEngine:
 
             if not ya_copiado:  # idéntico ya presente: reintento idempotente
                 self._copiar_con_seguridad(archivo, ruta_destino)
+                if not self.cfg.dry_run:
+                    self._anotar_en_indice(ruta_destino, archivo.stat().st_size)
             tamano = archivo.stat().st_size
             copias_extra: list[Path] = []
             if not self.cfg.dry_run:
                 self._verificar_copia(archivo, ruta_destino)
-                self._avanzar_secuencial(carpeta_destino, patron_global, ext, archivo)
+                if not ya_copiado:
+                    self._avanzar_secuencial(carpeta_destino, patron_global, ext, archivo)
                 if self.destinos_extra:
                     copias_extra = self._copiar_a_extras(archivo, ruta_destino)
 
@@ -412,3 +472,47 @@ class SyncEngine:
         except Exception:
             logger.exception("Error inesperado procesando %s", archivo)
             self.on_log(f"❌ ERROR inesperado procesando {archivo.name}", "error")
+
+
+class SyncEngineMulti:
+    """Varios orígenes (p. ej. dos discos) hacia el mismo destino: ejecuta un
+    SyncEngine por origen, en orden, con checkpoint propio cada uno. Misma
+    interfaz que SyncEngine (activo / iniciar / detener)."""
+
+    def __init__(self, config: AppConfig, on_log: LogCallback, on_progress: ProgressCallback,
+                 history: HistoryManager | None = None, checkpoint_path: Path = CHK_SINCRO):
+        self.cfg = config
+        origenes = [config.origen] + [l.strip() for l in (config.origenes_extra or "").splitlines() if l.strip()]
+        self.motores: list[SyncEngine] = []
+        import dataclasses
+        for i, o in enumerate(origenes):
+            cfg_i = dataclasses.replace(config, origen=o)
+            ck = checkpoint_path if i == 0 else checkpoint_path.with_name(
+                f"{checkpoint_path.stem}_{i}{checkpoint_path.suffix}")
+            self.motores.append(SyncEngine(cfg_i, on_log, on_progress, history=history, checkpoint_path=ck))
+        self.on_log = on_log
+        self.activo = False
+
+    def iniciar(self) -> None:
+        self.activo = True
+        try:
+            for e in self.motores:
+                if not self.activo:
+                    break
+                error = e.validar_destinos()
+                if error:
+                    self.on_log(f"❌ {error}", "error")
+                    continue
+                e.activo = True
+                e.iniciar()
+        finally:
+            self.activo = False
+
+    def detener(self) -> None:
+        self.activo = False
+        for e in self.motores:
+            e.detener()
+
+    def limpiar_checkpoint(self) -> None:
+        for e in self.motores:
+            e.limpiar_checkpoint()

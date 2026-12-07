@@ -8,7 +8,7 @@ from tkinter import messagebox
 
 import customtkinter as ctk
 
-from .adb_source import AdbClient, AdbError, AndroidImporter
+from .adb_source import AdbClient, AdbError, AndroidImporter, carpeta_staging, staging_raiz_para
 from .constants import APP_HOME
 
 
@@ -160,8 +160,13 @@ class AndroidImportDialog(ctk.CTkToplevel):
         cfg.android_borrar_tras_verificar = self.var_borrar.get()
         cfg.save()
 
-        staging = Path(destino) / "_android_staging"
-        ck = APP_HOME / "CopyFiles_checkpoint_android.json"
+        try:
+            staging_raiz = staging_raiz_para(destino)
+        except AdbError as exc:
+            messagebox.showwarning("Android", str(exc), parent=self)
+            return
+        staging = carpeta_staging(staging_raiz, serial)  # una subcarpeta por móvil
+        ck = APP_HOME / f"CopyFiles_checkpoint_android_{staging.name}.json"
         self.importer = AndroidImporter(
             self.client, serial, roots, staging, self._log, lambda n: None,
             hilos=hilos, verificar_hash=self.var_hash.get(),
@@ -179,7 +184,7 @@ class AndroidImportDialog(ctk.CTkToplevel):
             if r["errores"] == 0 and r["copiados"] + r["saltados"] > 0:
                 def _fin():
                     self.app.txt_origen.delete(0, "end")
-                    self.app.txt_origen.insert(0, str(staging))
+                    self.app.txt_origen.insert(0, str(staging_raiz))
                     self.app._guardar_config_live()
                     self._info("Listo. El origen de la pestaña principal apunta ya a la carpeta "
                                "importada: pulsa Lanzar allí para organizar (renombrar/duplicados).")

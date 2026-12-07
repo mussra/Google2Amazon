@@ -46,20 +46,29 @@ fn aleatorio() -> String {
     s
 }
 
-/// Arranca el servidor y bloquea. `abrir`: abre el navegador.
-pub fn servir(abrir: bool) -> std::io::Result<()> {
+/// Arranca el servidor en segundo plano y devuelve (puerto, token).
+pub fn iniciar() -> std::io::Result<(u16, String)> {
     let l = TcpListener::bind("127.0.0.1:0")?;
     let puerto = l.local_addr()?.port();
     let st = Arc::new(Estado { token: aleatorio(), puerto, trabajo: Mutex::new(None), bytes: Arc::new(AtomicU64::new(0)) });
-    let url = format!("http://127.0.0.1:{puerto}/?t={}", st.token);
+    let token = st.token.clone();
+    std::thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            let st = st.clone();
+            std::thread::spawn(move || { let _ = atender(c, st); });
+        }
+    });
+    Ok((puerto, token))
+}
+
+/// Arranca el servidor y bloquea. `abrir`: abre el navegador.
+pub fn servir(abrir: bool) -> std::io::Result<()> {
+    let (puerto, token) = iniciar()?;
+    let url = format!("http://127.0.0.1:{puerto}/?t={token}");
     println!("Organizador Inteligente: interfaz en {url}");
     println!("(Deja esta ventana abierta mientras lo uses. Cierra esta ventana o pulsa Salir para terminar.)");
     if abrir { abrir_navegador(&url); }
-    for c in l.incoming().flatten() {
-        let st = st.clone();
-        std::thread::spawn(move || { let _ = atender(c, st); });
-    }
-    Ok(())
+    loop { std::thread::park(); }
 }
 
 fn abrir_navegador(url: &str) {

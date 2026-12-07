@@ -45,18 +45,19 @@ input[type=text]{width:100%;font:inherit;color:var(--tx);background:#0f131b;bord
 <script>
 const T=new URLSearchParams(location.search).get('t')||sessionStorage.t;sessionStorage.t=T;history.replaceState(null,'','/');
 const api=(p,o={})=>fetch(p,{...o,headers:{'X-Token':T,'Content-Type':'application/json'}}).then(r=>r.json());
-let tab='copiar',O=[],D=[],lado='O',cur='',job=null,desde=0,timer=null;
+let tab='copiar',O=[],D=[];const GU=()=>localStorage.setItem('carp_'+tab,JSON.stringify({O,D}));const CA=()=>{try{const g=JSON.parse(localStorage.getItem('carp_'+tab));O=g.O||[];D=g.D||[]}catch(e){O=[];D=[]}};
+let lado='O',cur='',job=null,desde=0,timer=null;
 const OPC={copiar:[['todo','Copiar todo tipo de archivos','Por defecto solo fotos'],['hash','Verificar por contenido (SHA-256)','Más lento, más seguro'],['saltar_iguales','Saltar los que ya están con otro nombre','Mismo contenido en el destino'],['omitir','No renombrar si existe un fichero distinto','Por defecto se renombra, nunca se pisa'],['simular','Solo simular','No toca nada, cuenta lo que haría'],['mover','Mover: borrar del origen tras verificar','Solo borra si TODOS los destinos están verificados','peligro']],
 duplicados:[['todo','Incluir vídeos, documentos y otros',''],['completo','Hashear todo (sin criba por tamaño)','Más lento'],['vacios','Incluir ficheros vacíos','Se ignoran por defecto']],
 espejo:[['simular','Solo simular','Recomendado la primera vez'],['contenido','Comparar por contenido','Por defecto tamaño y fecha'],['borrar_sobrantes','Quitar del destino lo que ya no está en el origen','Va a una cuarentena reversible','peligro'],['papelera','…y enviarlo a la papelera del sistema','Solo con la opción anterior','peligro']]};
 const TITO={copiar:'Carpetas de origen',duplicados:'Carpetas a analizar',espejo:'Carpeta de origen (la que manda)'};
-function draw(){document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==tab));
+function draw(){CA();document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==tab));
  document.getElementById('tO').textContent=TITO[tab];document.getElementById('cD').style.display=tab=='duplicados'?'none':'';
  document.getElementById('pat').style.display=tab=='copiar'?'':'none';
  document.getElementById('opts').innerHTML=OPC[tab].map(([k,t,s,p])=>`<label class="o ${p||''}"><input type="checkbox" id="f_${k}" ${k=='simular'&&tab=='espejo'?'checked':''} onchange="av()"><div><span>${t}</span><small>${s}</small></div></label>`).join('');
  lista('O');lista('D');av();document.getElementById('grupos').innerHTML='';}
 function lista(w){const a=w=='O'?O:D;document.getElementById('l'+w).innerHTML=a.map((p,i)=>`<div class="row"><div class="p" title="${p}">${p}</div><button class="mini" onclick="quitar('${w}',${i})">Quitar</button></div>`).join('')||'<div style="color:var(--tx2)">Ninguna todavía</div>'}
-function quitar(w,i){(w=='O'?O:D).splice(i,1);lista(w)}
+function quitar(w,i){(w=='O'?O:D).splice(i,1);lista(w);GU()}
 const f=k=>{const e=document.getElementById('f_'+k);return !!e&&e.checked};
 function av(){const a=document.getElementById('aviso');let m='';
  if(tab=='copiar'&&f('mover')&&!f('simular'))m='⚠ Modo mover: se borrará cada fichero del origen, pero solo después de comprobar que la copia es idéntica en todos los destinos.';
@@ -72,7 +73,7 @@ async function ir(p){const r=await api('/api/dir?path='+encodeURIComponent(p));c
  h+=(r.dirs||[]).map(d=>`<div data-p="${r.absolutos?d:(cur.endsWith(sep)?cur+d:cur+sep+d)}">📁 ${d}</div>`).join('');
  const dl=document.getElementById('dl');dl.innerHTML=h;dl.onclick=e=>{const p=e.target.dataset.p;if(p!==undefined)ir(p)};document.getElementById('dok').disabled=!cur}
 function cerrar(){document.getElementById('dlg').classList.remove('on')}
-function aceptar(){const a=lado=='O'?O:D;if(cur&&!a.includes(cur)){if(tab=='espejo'&&lado=='O')a.length=0;a.push(cur)}lista(lado);cerrar()}
+function aceptar(){const a=lado=='O'?O:D;if(cur&&!a.includes(cur)){if(tab=='espejo'&&lado=='O')a.length=0;a.push(cur)}lista(lado);GU();cerrar()}
 async function iniciar(){if(job)return;
  const body={cmd:tab,origenes:O,destinos:D,patron:document.getElementById('patron').value};
  for(const [k] of OPC[tab])body[k]=f(k);body.colision=body.omitir?'omitir':'renombrar';

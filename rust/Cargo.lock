@@ -391,6 +391,7 @@ version = "0.1.0"
 dependencies = [
  "organizador-core",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

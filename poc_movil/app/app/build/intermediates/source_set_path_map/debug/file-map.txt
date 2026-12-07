@@ -1,0 +1,7 @@
+es.organizador.poc.app-pngs-0 /tmp/Google2Amazon/poc_movil/app/app/build/generated/res/pngs/debug
+es.organizador.poc.app-resValues-1 /tmp/Google2Amazon/poc_movil/app/app/build/generated/res/resValues/debug
+es.organizador.poc.app-packageDebugResources-2 /tmp/Google2Amazon/poc_movil/app/app/build/intermediates/incremental/debug/packageDebugResources/merged.dir
+es.organizador.poc.app-packageDebugResources-3 /tmp/Google2Amazon/poc_movil/app/app/build/intermediates/incremental/debug/packageDebugResources/stripped.dir
+es.organizador.poc.app-merged_res-4 /tmp/Google2Amazon/poc_movil/app/app/build/intermediates/merged_res/debug
+es.organizador.poc.app-debug-5 /tmp/Google2Amazon/poc_movil/app/app/src/debug/res
+es.organizador.poc.app-main-6 /tmp/Google2Amazon/poc_movil/app/app/src/main/res

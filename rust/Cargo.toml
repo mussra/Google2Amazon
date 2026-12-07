@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["crates/core"]
+# Fase 3: añadir "crates/cli" y "src-tauri" (ver ARQUITECTURA.md)
+
+[profile.release]
+lto = true
+codegen-units = 1

@@ -1,0 +1,55 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="es.organizador.poc"
+4    android:versionCode="1"
+5    android:versionName="0.1-poc" >
+6
+7    <uses-sdk
+8        android:minSdkVersion="26"
+9        android:targetSdkVersion="34" />
+10
+11    <uses-permission android:name="android.permission.INTERNET" />
+11-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:3:5-67
+11-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:3:22-64
+12    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+12-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:4:5-82
+12-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:4:22-79
+13    <uses-permission
+13-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:5:5-107
+14        android:name="android.permission.READ_EXTERNAL_STORAGE"
+14-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:5:22-77
+15        android:maxSdkVersion="32" />
+15-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:5:78-104
+16
+17    <application
+17-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:6:5-14:19
+18        android:allowBackup="false"
+18-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:7:9-36
+19        android:debuggable="true"
+20        android:extractNativeLibs="false"
+21        android:label="Copia POC"
+21-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:6:18-43
+22        android:theme="@android:style/Theme.Material.Light"
+22-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:7:37-88
+23        android:usesCleartextTraffic="true" >
+23-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:6:44-79
+24        <activity
+24-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:8:9-13:20
+25            android:name="es.organizador.poc.MainActivity"
+25-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:8:19-47
+26            android:exported="true" >
+26-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:8:48-71
+27            <intent-filter>
+27-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:9:13-12:29
+28                <action android:name="android.intent.action.MAIN" />
+28-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:10:17-69
+28-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:10:25-66
+29
+30                <category android:name="android.intent.category.LAUNCHER" />
+30-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:11:17-77
+30-->/tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:11:27-74
+31            </intent-filter>
+32        </activity>
+33    </application>
+34
+35</manifest>

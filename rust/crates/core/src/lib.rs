@@ -1,0 +1,7 @@
+//! Motor del Organizador Inteligente (port a Rust del motor Python).
+//! Sin dependencias de interfaz: la UI (Tauri) y la CLI solo llaman a estas funciones
+//! y reciben el progreso por callbacks.
+pub mod dup_rules;
+pub mod duplicates;
+pub mod filters;
+pub mod hashing;

@@ -1,0 +1,65 @@
+-- Merging decision tree log ---
+manifest
+ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:2:1-15:12
+INJECTED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:2:1-15:12
+INJECTED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:2:1-15:12
+INJECTED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:2:1-15:12
+	package
+		INJECTED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml
+	android:versionName
+		INJECTED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml
+	android:versionCode
+		INJECTED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml
+	xmlns:android
+		ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:2:11-69
+uses-permission#android.permission.INTERNET
+ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:3:5-67
+	android:name
+		ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:3:22-64
+uses-permission#android.permission.MANAGE_EXTERNAL_STORAGE
+ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:4:5-82
+	android:name
+		ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:4:22-79
+uses-permission#android.permission.READ_EXTERNAL_STORAGE
+ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:5:5-107
+	android:maxSdkVersion
+		ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:5:78-104
+	android:name
+		ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:5:22-77
+application
+ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:6:5-14:19
+INJECTED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:6:5-14:19
+	android:extractNativeLibs
+		INJECTED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml
+	android:label
+		ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:6:18-43
+	android:allowBackup
+		ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:7:9-36
+	android:theme
+		ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:7:37-88
+	android:usesCleartextTraffic
+		ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:6:44-79
+activity#es.organizador.poc.MainActivity
+ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:8:9-13:20
+	android:exported
+		ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:8:48-71
+	android:name
+		ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:8:19-47
+intent-filter#action:name:android.intent.action.MAIN+category:name:android.intent.category.LAUNCHER
+ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:9:13-12:29
+action#android.intent.action.MAIN
+ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:10:17-69
+	android:name
+		ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:10:25-66
+category#android.intent.category.LAUNCHER
+ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:11:17-77
+	android:name
+		ADDED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml:11:27-74
+uses-sdk
+INJECTED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml reason: use-sdk injection requested
+INJECTED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml
+INJECTED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml
+	android:targetSdkVersion
+		INJECTED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml
+	android:minSdkVersion
+		INJECTED from /tmp/Google2Amazon/poc_movil/app/app/src/main/AndroidManifest.xml

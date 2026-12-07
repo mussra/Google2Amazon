@@ -37,7 +37,11 @@ input[type=text]{width:100%;font:inherit;color:var(--tx);background:#0f131b;bord
 <div class="card" id="cD"><h3>Carpetas de destino</h3><div id="lD"></div><button class="mini" onclick="elegir('D')">+ Añadir carpeta</button></div>
 <div class="card" id="cOp"><h3>Opciones</h3><div class="opts" id="opts"></div><div id="pat" style="margin-top:12px"><small style="color:var(--tx2)">Nombre de los ficheros copiados (plantilla)</small><input type="text" id="patron" value="{nombre_origen}"></div></div>
 <div class="aviso" id="aviso"></div>
-<div class="card" id="cC" style="display:none"><h3>Consola · mismos comandos que organizador.exe</h3><div style="display:flex;gap:8px"><input type="text" id="linea" placeholder='copiar --origen "C:\fotos" --destino "D:\copia" --hash   (escribe ayuda)' style="font-family:Consolas,monospace" autocomplete="off" spellcheck="false"><button class="pri" onclick="ejecutarLinea()">Ejecutar</button></div></div>
+<div class="card" id="cC" style="display:none"><h3>Consola · mismos comandos que organizador.exe</h3><div style="display:flex;gap:8px"><input type="text" id="linea" placeholder='copiar --origen "C:\fotos" --destino "D:\copia" --hash   (escribe ayuda)' style="font-family:Consolas,monospace" autocomplete="off" spellcheck="false"><button class="pri" onclick="ejecutarLinea()">Ejecutar</button></div>
+<div id="cb" style="margin-top:12px"><div class="row" style="flex-wrap:wrap"><small style="color:var(--tx2)">Comando</small><span id="cmds"></span></div>
+<div class="row" style="flex-wrap:wrap"><small style="color:var(--tx2)">Carpetas</small><span id="cfs"></span></div>
+<div class="row" style="flex-wrap:wrap"><small style="color:var(--tx2)">Opciones</small><span id="cos"></span></div>
+<div class="row" id="ctk" style="display:none"><small style="color:var(--tx2)">Clave</small><input type="password" id="ctoken" placeholder="clave (se añade como --clave)" style="max-width:260px" autocomplete="off"><button class="mini" onclick="insClave()">Añadir al comando</button></div></div></div>
 <div class="card"><div id="bot" style="display:flex;gap:8px"><button class="pri" id="go" onclick="iniciar()">Empezar</button><button id="stop" onclick="cancelar()" disabled>Cancelar</button></div><div id="eq" style="margin-top:10px;color:var(--tx2);font:12px Consolas,monospace;word-break:break-all"></div>
 <div class="bar" id="bar"><i></i></div><div id="log"></div><div id="res"></div><div id="grupos"></div></div>
 </main>
@@ -52,7 +56,7 @@ const OPC={copiar:[['todo','Copiar todo tipo de archivos','Por defecto solo foto
 duplicados:[['todo','Incluir vídeos, documentos y otros',''],['completo','Hashear todo (sin criba por tamaño)','Más lento'],['vacios','Incluir ficheros vacíos','Se ignoran por defecto']],
 espejo:[['simular','Solo simular','Recomendado la primera vez'],['contenido','Comparar por contenido','Por defecto tamaño y fecha'],['borrar_sobrantes','Quitar del destino lo que ya no está en el origen','Va a una cuarentena reversible','peligro'],['papelera','…y enviarlo a la papelera del sistema','Solo con la opción anterior','peligro']]};
 const SINTAX={copiar:'copiar',duplicados:'duplicados',espejo:'espejo'};const TITO={copiar:'Carpetas de origen',duplicados:'Carpetas a analizar',espejo:'Carpeta de origen (la que manda)'};
-function draw(){CA();document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==tab));
+function draw(){CA();if(tab=='consola')setTimeout(constructor,0);document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==tab));
  document.getElementById('tO').textContent=TITO[tab];const con=tab=='consola';document.getElementById('cD').style.display=(tab=='duplicados'||con)?'none':'';document.getElementById('cO').style.display=con?'none':'';document.getElementById('cOp').style.display=con?'none':'';document.getElementById('cC').style.display=con?'':'none';document.getElementById('go').style.display=con?'none':'';document.getElementById('eq').style.display=con?'none':'';
  document.getElementById('pat').style.display=tab=='copiar'?'':'none';
  document.getElementById('opts').innerHTML=(OPC[tab]||[]).map(([k,t,s,p])=>`<label class="o ${p||''}"><input type="checkbox" id="f_${k}" ${k=='simular'&&tab=='espejo'?'checked':''} onchange="av()"><div><span>${t}</span><small>${s}</small></div></label>`).join('');
@@ -74,7 +78,23 @@ async function ir(p){const r=await api('/api/dir?path='+encodeURIComponent(p));c
  h+=(r.dirs||[]).map(d=>`<div data-p="${r.absolutos?d:(cur.endsWith(sep)?cur+d:cur+sep+d)}">📁 ${d}</div>`).join('');
  const dl=document.getElementById('dl');dl.innerHTML=h;dl.onclick=e=>{const p=e.target.dataset.p;if(p!==undefined)ir(p)};document.getElementById('dok').disabled=!cur}
 function cerrar(){document.getElementById('dlg').classList.remove('on')}
-function aceptar(){const a=lado=='O'?O:D;if(cur&&!a.includes(cur)){if(tab=='espejo'&&lado=='O')a.length=0;a.push(cur)}lista(lado);GU();cerrar()}
+function aceptar(){if(lado=='L'){if(cur){L().value=(L().value.trimEnd()+' '+(lineaFlag?lineaFlag+' ':'')+q(cur)).trim()+' ';constructor()}cerrar();return}const a=lado=='O'?O:D;if(cur&&!a.includes(cur)){if(tab=='espejo'&&lado=='O')a.length=0;a.push(cur)}lista(lado);GU();cerrar()}
+const CMDS={copiar:{c:[['--origen','+ Origen'],['--destino','+ Destino']],o:[['--todo','todo tipo'],['--hash','verificar SHA-256'],['--saltar-iguales','saltar iguales'],['--simular','simular'],['--mover','mover (borra origen)',1]]},
+duplicados:{c:[['','+ Carpeta']],o:[['--todo','todo tipo'],['--completo','hashear todo'],['--vacios','con vacíos']]},
+espejo:{c:[['--origen','+ Origen'],['--destino','+ Destino']],o:[['--simular','simular'],['--contenido','por contenido'],['--borrar-sobrantes','borrar sobrantes',1],['--papelera','a la papelera',1]]}};
+const L=()=>document.getElementById('linea');
+function cmdActual(){return (L().value.trim().split(/\s+/)[0]||'')}
+function constructor(){const c=cmdActual();const d=CMDS[c];
+ document.getElementById('cmds').innerHTML=Object.keys(CMDS).map(k=>`<button class="mini ${k==c?'pri':''}" onclick="elegirCmd('${k}')">${k}</button>`).join(' ');
+ document.getElementById('cfs').innerHTML=d?d.c.map(([f,t])=>`<button class="mini" onclick="carpetaLinea('${f}')">${t}…</button>`).join(' '):'<span style="color:var(--tx2)">elige un comando</span>';
+ document.getElementById('cos').innerHTML=d?d.o.map(([f,t,p])=>{const on=(' '+L().value+' ').includes(' '+f+' ');return `<button class="mini ${on?'pri':''}" style="${p&&!on?'color:var(--warn)':''}" onclick="alterna('${f}')">${t}</button>`}).join(' '):'';
+ document.getElementById('ctk').style.display='none'}
+function elegirCmd(k){const r=L().value.trim().split(/\s+/).slice(1).join(' ');L().value=k+' '+r;L().value=L().value.trimEnd()+' ';constructor();L().focus()}
+function alterna(f){let v=' '+L().value.trim()+' ';if(v.includes(' '+f+' '))v=v.replace(' '+f+' ',' ');else v+=f+' ';L().value=v.trim()+' ';constructor();L().focus()}
+function carpetaLinea(f){lado='L';lineaFlag=f;ir('')}
+let lineaFlag='';
+function insClave(){const t=document.getElementById('ctoken').value;if(!t)return;L().value=L().value.trimEnd()+' --clave '+q(t)+' ';document.getElementById('ctoken').value='';constructor()}
+L().addEventListener('input',constructor);
 const q=p=>/\s/.test(p)?'"'+p+'"':p;
 function args(){const a=[tab];const F={todo:'--todo',hash:'--hash',saltar_iguales:'--saltar-iguales',simular:'--simular',mover:'--mover',completo:'--completo',vacios:'--vacios',contenido:'--contenido',borrar_sobrantes:'--borrar-sobrantes',papelera:'--papelera'};
  if(tab=='duplicados')a.push(...O);else{O.forEach(p=>a.push('--origen',p));D.forEach(p=>a.push('--destino',p))}

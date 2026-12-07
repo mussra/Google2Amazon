@@ -122,3 +122,39 @@ fn cancelar_devuelve_vacio() {
     let (dup, _) = buscar_duplicados(&[d.path().to_string_lossy().to_string()], &o, &AtomicBool::new(true), &|_| {});
     assert!(dup.is_empty());
 }
+
+#[test]
+fn cache_de_hashes_reutiliza_invalida_al_cambiar_y_sobrevive_a_corrupcion() {
+    use organizador_core::hash_cache::HashCache;
+    let d = tempfile::tempdir().unwrap();
+    let t = d.path().join("o");
+    w(&t.join("a.bin"), &[b'A'; 3000]);
+    w(&t.join("b.bin"), &[b'A'; 3000]);
+    w(&t.join("c.bin"), &[b'C'; 3000]);
+    let ck = d.path().join("hashes.json");
+    let ejecutar = |c: &HashCache| {
+        let mut o = DuplicateOptions { incluir_otros: true, modo_criba: Modo::Completo, ..Default::default() };
+        o.hash_parcial = false;
+        buscar_duplicados_con_cache(&[t.to_string_lossy().to_string()], &o, &AtomicBool::new(false), &|_| {}, Some(c))
+    };
+    let c1 = HashCache::abrir(&ck);
+    let (g1, m1) = ejecutar(&c1);
+    assert_eq!((g1.len(), m1.desde_cache), (1, 0));
+    // segunda pasada con la caché reabierta desde disco: nada se vuelve a leer
+    let c2 = HashCache::abrir(&ck);
+    assert_eq!(c2.len(), 3);
+    let (g2, m2) = ejecutar(&c2);
+    assert_eq!((g2.len(), m2.desde_cache), (1, 3));
+    // un fichero cambia (mismo tamaño, otro contenido, mtime distinto): se recalcula y deja de ser duplicado
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    w(&t.join("b.bin"), &[b'B'; 3000]);
+    let (g3, m3) = ejecutar(&c2);
+    assert_eq!((g3.len(), m3.desde_cache), (0, 2));
+    // caché corrupta: se ignora y se reconstruye sin error
+    fs::write(&ck, b"{no es json").unwrap();
+    let c3 = HashCache::abrir(&ck);
+    assert!(c3.is_empty());
+    let (g4, m4) = ejecutar(&c3);
+    assert_eq!((g4.len(), m4.desde_cache), (0, 0));
+    assert_eq!(HashCache::abrir(&ck).len(), 3);
+}

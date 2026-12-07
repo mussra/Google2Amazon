@@ -178,6 +178,16 @@ fn atender(mut c: TcpStream, st: Arc<Estado>) -> Option<()> {
                 }
             }
         }
+        ("GET", "/api/miniatura") => {
+            let p = q("path").unwrap_or_default();
+            let r = (|| -> Option<Vec<u8>> {
+                let img = image::open(&p).ok()?.thumbnail(220, 220);
+                let mut b = std::io::Cursor::new(Vec::new());
+                img.to_rgb8().write_to(&mut b, image::ImageFormat::Jpeg).ok()?;
+                Some(b.into_inner())
+            })();
+            match r { Some(b) => responder(&mut c, 200, "image/jpeg", &b), None => responder(&mut c, 404, "text/plain", b"sin miniatura") }
+        }
         ("GET", "/api/sesiones") => {
             let g = organizador_core::sessions::GestorSesiones::abrir(&organizador_core::sessions::fichero_por_defecto());
             let v: Vec<Value> = g.sesiones().iter().map(|s| json!({"name": s.name, "origenes": s.origenes.len(), "destinos": s.destinos.len()})).collect();

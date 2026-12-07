@@ -29,6 +29,8 @@ USO
 BORRAR-DUPLICADOS (elimina lo que marcaste; plan = lista de {conservar: [rutas], eliminar: [rutas]} en JSON)
   Antes de borrar cada fichero comprueba (SHA-256) que sigue habiendo una copia conservada idéntica.
   Va a la papelera del sistema. --definitivo borra sin papelera. --simular no toca nada.
+  duplicados ... --similares [--umbral N]   busca imágenes PARECIDAS (pHash, distancia 0-64, por defecto 10), no solo idénticas.
+                         Borrar parecidas comprueba el pHash en vez del SHA-256; nunca borra una imagen que ya no se parezca.
   `duplicados ... --json` imprime los grupos en una línea JSON (para interfaces).
 
 SESIONES (guardan carpetas y opciones; el disco se reconoce por su ID de volumen aunque cambie de letra)
@@ -130,7 +132,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--informe" => a.informe = Some(val("--informe")?),
             "--apagar-en" => a.apagar_en = Some(val("--apagar-en")?),
             "--sesiones" => a.sesiones = Some(val("--sesiones")?),
-            k @ ("--excluir" | "--mascara-incluir" | "--mascara-excluir" | "--tam-min" | "--tam-max" | "--renombrar-busca" | "--renombrar-reemplaza" | "--campo") => {
+            k @ ("--excluir" | "--mascara-incluir" | "--mascara-excluir" | "--tam-min" | "--tam-max" | "--renombrar-busca" | "--renombrar-reemplaza" | "--campo" | "--umbral") => {
                 let v = val(k)?; a.extra.push((k.trim_start_matches("--").to_string(), v))
             }
             s if s.starts_with("--") => a.flags.push(s.trim_start_matches("--").to_string()),
@@ -156,7 +158,7 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
     };
     let f = |n: &str| a.flags.iter().any(|x| x == n);
     for x in &a.flags {
-        let ok = ["todo", "mover", "hash", "saltar-iguales", "simular", "completo", "vacios", "borrar-sobrantes", "papelera", "contenido", "help", "sin-navegador", "json", "definitivo", "apagar-al-terminar", "sensible"];
+        let ok = ["todo", "mover", "hash", "saltar-iguales", "simular", "completo", "vacios", "borrar-sobrantes", "papelera", "contenido", "help", "sin-navegador", "json", "definitivo", "apagar-al-terminar", "sensible", "similares"];
         if !ok.contains(&x.as_str()) { err(&format!("Opción desconocida: --{x}\n\n{AYUDA}")); return 2; }
     }
     match a.cmd.as_str() {
@@ -230,6 +232,26 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
             let mut o = DuplicateOptions { incluir_otros: f("todo"), incluir_videos: f("todo"), incluir_docs: f("todo"), ..Default::default() };
             if f("completo") { o.modo_criba = Modo::Completo; }
             if f("vacios") { o.incluir_vacios = true; }
+            if f("similares") {
+                let umbral: u32 = match a.extra.iter().rev().find(|(n, _)| n == "umbral") { Some((_, v)) => match v.parse::<u32>() { Ok(x) if x <= 64 => x, _ => { err("--umbral: número entero de 0 a 64 (distancia de Hamming; por defecto 10)"); return 2; } }, None => organizador_core::similares::UMBRAL_DEFECTO };
+                let idx = organizador_core::duplicates::indexar(&a.pos, &o, &cancelar);
+                let ficheros: Vec<(String, u64)> = idx.into_iter().map(|n| (n.path, n.size)).collect();
+                out(&format!("Analizando imágenes parecidas (umbral {umbral} de 64)..."));
+                let r = organizador_core::similares::buscar(&ficheros, umbral, &cancelar);
+                if f("json") {
+                    let v: Vec<serde_json::Value> = r.grupos.iter().map(|g| serde_json::json!({"size": g.iter().map(|x| x.1).min().unwrap_or(0), "similar": true, "umbral": umbral, "files": g.iter().map(|(p, sz)| serde_json::json!({"path": p, "size": sz,
+                        "mtime": std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0)})).collect::<Vec<_>>()})).collect();
+                    out(&format!("JSON:{}", serde_json::Value::Array(v)));
+                } else {
+                    for (i, g) in r.grupos.iter().enumerate() {
+                        out(&format!("Grupo {} ({} imágenes parecidas):", i + 1, g.len()));
+                        for (p, sz) in g { out(&format!("  {p}  ({} bytes)", sz)); }
+                    }
+                }
+                if r.sin_leer > 0 { out(&format!("{} imágenes no se pudieron leer (se omiten; HEIC no se admite todavía).", r.sin_leer)); }
+                out(&format!("Resumen: {} grupos de imágenes parecidas, {} imágenes analizadas. No se ha borrado nada.", r.grupos.len(), r.analizadas));
+                return 0;
+            }
             let cache = a.cache.as_ref().map(|p| HashCache::abrir(&PathBuf::from(p)));
             let s2 = sal.clone();
             let (grupos, m) = buscar_duplicados_con_cache(&a.pos, &o, &cancelar, &move |s| s2(s, true), cache.as_ref());

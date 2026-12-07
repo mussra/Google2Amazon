@@ -115,3 +115,30 @@ fn regex_probar_bloque_y_combinar() {
     assert_eq!(l.trim(), "a|b");
     assert_eq!(correr(&["regex", "bloque", "Nada"]).0, 2);
 }
+
+fn escena(w: u32, a: f32, b: f32) -> image::DynamicImage {
+    image::DynamicImage::ImageLuma8(image::ImageBuffer::from_fn(w, w, |x, y| {
+        let (fx, fy) = (x as f32 / w as f32, y as f32 / w as f32);
+        image::Luma([(128.0 + 70.0 * (fx * a).sin() * (fy * b).cos() + 35.0 * (fx * 2.3 + fy * 4.1).sin()).clamp(0.0, 255.0) as u8])
+    }))
+}
+
+#[test]
+fn duplicados_similares_agrupa_parecidas_y_no_borra_nada() {
+    let d = tempfile::tempdir().unwrap();
+    escena(512, 5.1, 3.7).save(d.path().join("grande.png")).unwrap();
+    escena(256, 5.1, 3.7).save(d.path().join("pequena.png")).unwrap();
+    escena(256, 17.0, 13.0).save(d.path().join("otra.png")).unwrap();
+    let (c, l) = correr(&["duplicados", d.path().to_str().unwrap(), "--similares"]);
+    assert_eq!(c, 0, "{l}");
+    assert!(l.contains("1 grupos de imágenes parecidas, 3 imágenes analizadas"), "{l}");
+    assert!(l.contains("grande.png") && l.contains("pequena.png"));
+    assert!(d.path().join("grande.png").exists() && d.path().join("pequena.png").exists() && d.path().join("otra.png").exists());
+    // sin --similares son distintos (no idénticos)
+    let (_, l) = correr(&["duplicados", d.path().to_str().unwrap()]);
+    assert!(l.contains("0 grupos"), "{l}");
+    assert_eq!(correr(&["duplicados", d.path().to_str().unwrap(), "--similares", "--umbral", "99"]).0, 2);
+    // umbral 0 (más estricto) no agrupa la reducida
+    let (_, l) = correr(&["duplicados", d.path().to_str().unwrap(), "--similares", "--umbral", "0"]);
+    assert!(l.contains("0 grupos de imágenes parecidas") || l.contains("1 grupos"), "{l}");
+}

@@ -36,6 +36,7 @@ input[type=text]{width:100%;font:inherit;color:var(--tx);background:#0f131b;bord
 <div class="card" id="cO"><h3 id="tO">Carpetas de origen</h3><div id="lO"></div><button class="mini" onclick="elegir('O')">+ Añadir carpeta</button></div>
 <div class="card" id="cD"><h3>Carpetas de destino</h3><div id="lD"></div><button class="mini" onclick="elegir('D')">+ Añadir carpeta</button></div>
 <div class="card" id="cOp"><h3>Opciones</h3><div class="opts" id="opts"></div><div id="pat" style="margin-top:12px"><small style="color:var(--tx2)">Nombre de los ficheros copiados (plantilla)</small><input type="text" id="patron" value="{nombre_origen}"></div></div>
+<div class="card" id="cU" style="display:none"><h3>Imágenes parecidas</h3><small>Umbral de parecido (0 = casi idénticas, 64 = todo): </small><input type="number" id="x_umbral" value="10" min="0" max="64" style="width:80px" oninput="eq()"> <small style="color:var(--tx2)">Por defecto 10. Menos = más estricto.</small></div>
 <div class="card" id="cF"><h3>Filtros y renombrado</h3>
 <div class="grid2"><div><small>Excluir nombres que cumplan esta expresión regular</small><div style="display:flex;gap:6px"><input type="text" id="x_excluir" placeholder="ej. (?i)\.(tmp|bak)$" oninput="eq()"><button class="mini" onclick="abrirRegex('x_excluir')">Asistente…</button></div></div>
 <div><small>Solo estos nombres (máscaras: *.jpg;*.png)</small><input type="text" id="x_mascara-incluir" oninput="eq()"></div>
@@ -68,7 +69,7 @@ const api=(p,o={})=>fetch(p,{...o,headers:{'X-Token':T,'Content-Type':'applicati
 let tab='copiar',O=[],D=[];const GU=()=>localStorage.setItem('carp_'+tab,JSON.stringify({O,D}));const CA=()=>{try{const g=JSON.parse(localStorage.getItem('carp_'+tab));O=g.O||[];D=g.D||[]}catch(e){O=[];D=[]}};
 let casa='.';api('/api/dir?path=').then(r=>{if(r.casa)casa=r.casa});let lado='O',cur='',job=null,desde=0,timer=null;
 const OPC={copiar:[['todo','Copiar todo tipo de archivos','Por defecto solo fotos'],['hash','Verificar por contenido (SHA-256)','Más lento, más seguro'],['saltar_iguales','Saltar los que ya están con otro nombre','Mismo contenido en el destino'],['omitir','No renombrar si existe un fichero distinto','Por defecto se renombra, nunca se pisa'],['simular','Solo simular','No toca nada, cuenta lo que haría'],['mover','Mover: borrar del origen tras verificar','Solo borra si TODOS los destinos están verificados','peligro'],['informe','Generar informe (HTML y CSV)','Una fila por fichero; se guarda en tu carpeta personal'],['apagar','Apagar el equipo al terminar','Solo si no hubo errores; 60 s para cancelar','peligro']],
-duplicados:[['todo','Incluir vídeos, documentos y otros',''],['completo','Hashear todo (sin criba por tamaño)','Más lento'],['vacios','Incluir ficheros vacíos','Se ignoran por defecto']],
+duplicados:[['todo','Incluir vídeos, documentos y otros',''],['completo','Hashear todo (sin criba por tamaño)','Más lento'],['vacios','Incluir ficheros vacíos','Se ignoran por defecto'],['similares','Buscar también imágenes parecidas','No solo idénticas (pHash). Tarda más.']],
 espejo:[['simular','Solo simular','Recomendado la primera vez'],['contenido','Comparar por contenido','Por defecto tamaño y fecha'],['borrar_sobrantes','Quitar del destino lo que ya no está en el origen','Va a una cuarentena reversible','peligro'],['papelera','…y enviarlo a la papelera del sistema','Solo con la opción anterior','peligro']]};
 const SINTAX={copiar:'copiar',duplicados:'duplicados',espejo:'espejo'};const TITO={copiar:'Carpetas de origen',duplicados:'Carpetas a analizar',espejo:'Carpeta de origen (la que manda)'};
 function draw(){CA();if(tab=='consola')setTimeout(constructor,0);document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==tab));
@@ -79,7 +80,7 @@ function draw(){CA();if(tab=='consola')setTimeout(constructor,0);document.queryS
 function lista(w){setTimeout(eq,0);const a=w=='O'?O:D;document.getElementById('l'+w).innerHTML=a.map((p,i)=>`<div class="row"><div class="p" title="${p}">${p}</div><button class="mini" onclick="quitar('${w}',${i})">Quitar</button></div>`).join('')||'<div style="color:var(--tx2)">Ninguna todavía</div>'}
 function quitar(w,i){(w=='O'?O:D).splice(i,1);lista(w);GU()}
 const f=k=>{const e=document.getElementById('f_'+k);return !!e&&e.checked};
-function av(){eq();document.getElementById('cS').style.display=tab=='copiar'?'':'none';document.getElementById('cF').style.display=tab=='copiar'?'':'none';if(tab=='copiar')sesCargar();const a=document.getElementById('aviso');let m='';
+function av(){eq();document.getElementById('cS').style.display=tab=='copiar'?'':'none';document.getElementById('cF').style.display=tab=='copiar'?'':'none';document.getElementById('cU').style.display=(tab=='duplicados'&&f('similares'))?'':'none';if(tab=='copiar')sesCargar();const a=document.getElementById('aviso');let m='';
  if(tab=='copiar'&&f('mover')&&!f('simular'))m='⚠ Modo mover: se borrará cada fichero del origen, pero solo después de comprobar que la copia es idéntica en todos los destinos.';
  if(tab=='espejo'&&f('borrar_sobrantes')&&!f('simular'))m='⚠ Lo que sobre en el destino se moverá a una cuarentena (o a la papelera). Se omite si hubo errores o si el origen está vacío.';
  a.style.display=m?'block':'none';a.textContent=m}
@@ -111,9 +112,10 @@ let lineaFlag='';
 function insClave(){const t=document.getElementById('ctoken').value;if(!t)return;L().value=L().value.trimEnd()+' --clave '+q(t)+' ';document.getElementById('ctoken').value='';constructor()}
 L().addEventListener('input',constructor);
 const q=p=>/\s/.test(p)?'"'+p+'"':p;
-function args(){const a=[tab];const F={apagar:'--apagar-al-terminar',informe:'',todo:'--todo',hash:'--hash',saltar_iguales:'--saltar-iguales',simular:'--simular',mover:'--mover',completo:'--completo',vacios:'--vacios',contenido:'--contenido',borrar_sobrantes:'--borrar-sobrantes',papelera:'--papelera'};
+function args(){const a=[tab];const F={similares:'--similares',apagar:'--apagar-al-terminar',informe:'',todo:'--todo',hash:'--hash',saltar_iguales:'--saltar-iguales',simular:'--simular',mover:'--mover',completo:'--completo',vacios:'--vacios',contenido:'--contenido',borrar_sobrantes:'--borrar-sobrantes',papelera:'--papelera'};
  if(tab=='duplicados')a.push(...O);else{O.forEach(p=>a.push('--origen',p));D.forEach(p=>a.push('--destino',p))}
  for(const [k] of OPC[tab]){if(f(k)){if(k=='omitir')a.push('--colision','omitir');else if(k=='informe')a.push('--informe',casa+(casa.includes('\\')?'\\':'/')+'Organizador_informe_'+new Date().toISOString().slice(0,19).replace(/[-:T]/g,''));else a.push(F[k])}}
+ if(tab=='duplicados'&&f('similares')){const u=document.getElementById('x_umbral').value.trim();if(u!=='')a.push('--umbral',u)}
  if(tab=='copiar')for(const k of ['excluir','mascara-incluir','mascara-excluir','tam-min','tam-max','renombrar-busca','renombrar-reemplaza']){const v=document.getElementById('x_'+k).value.trim();if(v)a.push('--'+k,v)}
  const pt=document.getElementById('patron').value;if(tab=='copiar'&&pt&&pt!='{nombre_origen}')a.push('--patron',pt);return a}
 function eq(){const e=document.getElementById('eq');if(tab=='consola'){e.textContent='';return}e.textContent='Equivale a:  organizador '+args().map(q).join(' ')}
@@ -148,10 +150,11 @@ function cancelar(){api('/api/cancel',{method:'POST',body:'{}'});document.getEle
 function salir(){if(confirm('¿Cerrar el Organizador?'))api('/api/salir',{method:'POST',body:'{}'}).catch(()=>{}).finally(()=>document.body.innerHTML='<p style="padding:40px">Organizador cerrado. Ya puedes cerrar esta pestaña.</p>')}
 let GR=[];const esc=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;');
 const fmtF=t=>t?new Date(t*1000).toLocaleString():'';const mb=b=>(b/1048576).toFixed(2)+' MB';
-function mostrarGrupos(g){GR=g.map(x=>({size:x.size,files:x.files.map(f=>({...f,keep:true}))}));pintaGrupos()}
+function mostrarGrupos(g){GR=g.map(x=>({size:x.size,similar:!!x.similar,umbral:x.umbral,files:x.files.map(f=>({...f,keep:true}))}));pintaGrupos()}
 function regla(k){GR.forEach(g=>{let w=-1;const F=g.files;
  if(k=='viejo')w=F.reduce((b,f,i)=>f.mtime<F[b].mtime?i:b,0);
  else if(k=='nuevo')w=F.reduce((b,f,i)=>f.mtime>F[b].mtime?i:b,0);
+ else if(k=='grande')w=F.reduce((b,f,i)=>(f.size||0)>(F[b].size||0)?i:b,0);
  else if(k=='corta')w=F.reduce((b,f,i)=>f.path.length<F[b].path.length?i:b,0);
  else if(k.startsWith('c')){const c=O[+k.slice(1)];w=F.findIndex(f=>f.path.startsWith(c));}
  if(w>=0)F.forEach((f,i)=>f.keep=i==w)});pintaGrupos()}
@@ -160,13 +163,13 @@ function totales(){let n=0,b=0;GR.forEach(g=>g.files.forEach(f=>{if(!f.keep){n++
 function pintaGrupos(){const el=document.getElementById('grupos');if(!GR.length){el.innerHTML='';return}
  const [n,b]=totales();const sc=window.scrollY;
  const rb=O.map((c,i)=>`<button class="mini" onclick="regla('c${i}')" title="${esc(c)}">Conservar el de ${esc(c.split(/[\\/]/).filter(Boolean).pop()||c)}</button>`).join(' ');
- el.innerHTML=`<div class="grp" style="position:sticky;top:0;background:var(--bg2,#11151c);z-index:2"><b>${GR.length} grupos de duplicados.</b> Elige qué se conserva en cada uno, o aplica una regla a todos:<br><div style="margin:8px 0;display:flex;gap:6px;flex-wrap:wrap"><button class="mini" onclick="regla('viejo')">Conservar el más antiguo</button><button class="mini" onclick="regla('nuevo')">Conservar el más reciente</button><button class="mini" onclick="regla('corta')">Conservar la ruta más corta</button>${rb}</div>
+ el.innerHTML=`<div class="grp" style="position:sticky;top:0;background:var(--bg2,#11151c);z-index:2"><b>${GR.length} grupos de duplicados.</b> Elige qué se conserva en cada uno, o aplica una regla a todos:<br><div style="margin:8px 0;display:flex;gap:6px;flex-wrap:wrap"><button class="mini" onclick="regla('viejo')">Conservar el más antiguo</button><button class="mini" onclick="regla('nuevo')">Conservar el más reciente</button><button class="mini" onclick="regla('grande')">Conservar la de mayor tamaño</button><button class="mini" onclick="regla('corta')">Conservar la ruta más corta</button>${rb}</div>
  <span id="tot"><b>${n}</b> ficheros se eliminarán (${mb(b)}), ${GR.reduce((a,g)=>a+g.files.length,0)-n} se conservan.</span>
  <div style="margin-top:8px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><button class="pri" ${n?'':'disabled'} onclick="borrarMarcados()">Eliminar marcados</button><label><input type="checkbox" id="bsim"> Solo simular</label><details><summary style="cursor:pointer;color:var(--tx2)">Más opciones</summary><label><input type="checkbox" id="bdef"> Borrar definitivamente (sin papelera)</label></details></div></div>`+
- GR.map((g,i)=>`<div class="grp"><b>Grupo ${i+1} · ${g.files.length} ficheros · ${mb(g.size)} cada uno</b> <span id="gm${i}" style="color:var(--warn)"></span>`+g.files.map((f,j)=>`<div style="display:flex;gap:10px;align-items:center;padding:4px 0;border-top:1px solid #222"><button class="mini ${f.keep?'pri':''}" style="min-width:92px;${f.keep?'':'color:#ff6b6b;border-color:#ff6b6b'}" onclick="alternaF(${i},${j})">${f.keep?'Conservar':'Eliminar'}</button><span style="word-break:break-all;${f.keep?'':'text-decoration:line-through;opacity:.7'}">${esc(f.path)}<br><small style="color:var(--tx2)">${fmtF(f.mtime)}</small></span></div>`).join('')+`</div>`).join('');window.scrollTo(0,sc)}
+ GR.map((g,i)=>`<div class="grp"><b>Grupo ${i+1} · ${g.files.length} ${g.similar?'imágenes parecidas':'ficheros'}${g.similar?'':' · '+mb(g.size)+' cada uno'}</b> <span id="gm${i}" style="color:var(--warn)"></span>`+g.files.map((f,j)=>`<div style="display:flex;gap:10px;align-items:center;padding:4px 0;border-top:1px solid #222"><button class="mini ${f.keep?'pri':''}" style="min-width:92px;${f.keep?'':'color:#ff6b6b;border-color:#ff6b6b'}" onclick="alternaF(${i},${j})">${f.keep?'Conservar':'Eliminar'}</button>${g.similar?`<img loading="lazy" src="/api/miniatura?t=${encodeURIComponent(T)}&path=${encodeURIComponent(f.path)}" style="height:64px;width:64px;object-fit:cover;border-radius:6px;${f.keep?'':'opacity:.4'}">`:''}<span style="word-break:break-all;${f.keep?'':'text-decoration:line-through;opacity:.7'}">${esc(f.path)}<br><small style="color:var(--tx2)">${fmtF(f.mtime)}${f.size?' · '+mb(f.size):''}</small></span></div>`).join('')+`</div>`).join('');window.scrollTo(0,sc)}
 async function borrarMarcados(){if(job)return;const [n,b]=totales();if(!n)return;const sim=document.getElementById('bsim').checked,def=document.getElementById('bdef').checked;
  if(!sim&&!confirm(`Se van a eliminar ${n} ficheros (${mb(b)}) ${def?'DEFINITIVAMENTE, sin papelera':'enviándolos a la papelera'}.\nAntes de cada uno se comprueba que sigue habiendo una copia conservada idéntica.\n¿Continuar?`))return;
- const plan=GR.map(g=>({conservar:g.files.filter(f=>f.keep).map(f=>f.path),eliminar:g.files.filter(f=>!f.keep).map(f=>f.path)})).filter(g=>g.eliminar.length);
+ const plan=GR.map(g=>({conservar:g.files.filter(f=>f.keep).map(f=>f.path),eliminar:g.files.filter(f=>!f.keep).map(f=>f.path),similar:g.similar,umbral:g.umbral})).filter(g=>g.eliminar.length);
  const r=await api('/api/plan',{method:'POST',body:JSON.stringify(plan)});if(!r.ok){document.getElementById('res').className='err';document.getElementById('res').textContent=r.error;return}
  const a=['borrar-duplicados','--plan',r.ruta];if(sim)a.push('--simular');if(def)a.push('--definitivo');
  await lanza({args:a},'$ organizador '+a.map(q).join(' '));GR=[];document.getElementById("grupos").innerHTML=""}

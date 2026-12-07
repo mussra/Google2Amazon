@@ -160,6 +160,77 @@ class Verificacion(Base):
         self.assertEqual(self.req("POST", "/api/v1/verify", b"{}", token="mal")[0], 401)
 
 
+class SinClave(Base):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.srv = crear_servidor(Path(self.tmp.name), "", "127.0.0.1", 0)
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def test_funciona_sin_clave(self):
+        self.assertEqual(self.req("GET", "/api/v1/ping", token="")[0], 200)
+        c, r = self.req("PUT", f"/api/v1/file?path=a.txt&size=4&sha256={sha(b'hola')}", b"hola", token="")
+        self.assertEqual(c, 200)
+        body = json.dumps({"files": [{"path": "a.txt", "size": 4, "sha256": sha(b"hola")}]}).encode()
+        self.assertEqual(self.req("POST", "/api/v1/verify", body, token="")[1]["resumen"]["ok"], 1)
+
+
+class ConClaveSigueExigiendola(Base):
+    def test_sin_cabecera_o_mala_da_401(self):
+        for t in ("", "mal"):
+            self.assertEqual(self.req("GET", "/api/v1/ping", token=t)[0], 401)
+            self.assertEqual(self.req("POST", "/api/v1/verify", b"{}", token=t)[0], 401)
+
+
+class Config(unittest.TestCase):
+    def setUp(self):
+        from poc_movil.receptor import receptor as R
+        self.R = R
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ruta = Path(self.tmp.name) / "sub" / "receptor.json"
+
+    def tearDown(self): self.tmp.cleanup()
+
+    def test_primera_vez_guarda_y_luego_sin_argumentos_usa_lo_guardado(self):
+        r = self.R.resolver_config("/datos", "clave12345", self.ruta)
+        self.assertEqual(r, ("/datos", "clave12345", "argumentos", "argumentos", True))
+        r = self.R.resolver_config(None, None, self.ruta)
+        self.assertEqual(r, ("/datos", "clave12345", "configuración guardada", "configuración guardada", False))
+
+    def test_argumentos_nuevos_se_guardan(self):
+        self.R.resolver_config("/a", "clave12345", self.ruta)
+        r = self.R.resolver_config("/b", None, self.ruta)
+        self.assertEqual((r[0], r[1], r[2], r[3], r[4]), ("/b", "clave12345", "argumentos", "configuración guardada", True))
+        self.assertEqual(self.R.resolver_config(None, None, self.ruta)[0], "/b")
+        self.assertEqual(self.R.resolver_config(None, "otraclave99", self.ruta)[1], "otraclave99")
+        self.assertEqual(self.R.resolver_config(None, None, self.ruta)[1], "otraclave99")
+
+    def test_mismos_argumentos_no_reescriben(self):
+        self.R.resolver_config("/a", "clave12345", self.ruta)
+        self.assertFalse(self.R.resolver_config("/a", "clave12345", self.ruta)[4])
+
+    def test_clave_opcional_y_vacia(self):
+        r = self.R.resolver_config("/a", None, self.ruta)
+        self.assertEqual((r[1], r[3]), ("", "por defecto (sin clave)"))
+        self.R.resolver_config("/a", "clave12345", self.ruta)
+        self.assertEqual(self.R.resolver_config(None, "", self.ruta)[1:4], ("", "configuración guardada", "argumentos"))
+        self.assertEqual(self.R.resolver_config(None, None, self.ruta)[1], "")  # lo vacío también se guardó
+
+    def test_sin_nada_o_token_corto_da_error(self):
+        with self.assertRaises(SystemExit): self.R.resolver_config(None, None, self.ruta)
+        with self.assertRaises(SystemExit): self.R.resolver_config("/a", "corta", self.ruta)
+        self.assertFalse(self.ruta.exists())  # un token inválido no se guarda
+
+    def test_config_corrupta_se_ignora(self):
+        self.ruta.parent.mkdir(parents=True); self.ruta.write_text("{no json")
+        with self.assertRaises(SystemExit): self.R.resolver_config(None, None, self.ruta)
+        self.assertEqual(self.R.resolver_config("/a", "clave12345", self.ruta)[4], True)
+
+    def test_mascara(self):
+        self.assertEqual(self.R.enmascarar("clave12345"), "cl********")
+        self.assertNotIn("ave12345", self.R.enmascarar("clave12345"))
+
+
 class Descubrimiento(unittest.TestCase):
     def test_responde_a_consulta_y_no_a_otra_cosa(self):
         import socket

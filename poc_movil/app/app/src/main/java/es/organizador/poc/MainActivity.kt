@@ -64,7 +64,7 @@ class MainActivity : Activity() {
         }
         cx.addView(enlaceAyuda); cx.addView(ayuda)
         val (fHost, host) = Ui.campo(c, "Dirección del PC (IP:puerto)", p.getString("host", "") ?: "", mono = true, pista = "192.168.1.20:8765")
-        val (fTok, token) = Ui.campo(c, "Clave de acceso", p.getString("token", "") ?: "", secreto = true, pista = "mínimo 8 caracteres")
+        val (fTok, token) = Ui.campo(c, "Clave de acceso (opcional)", p.getString("token", "") ?: "", secreto = true, pista = "vacía = sin clave; si usas, mínimo 8")
         val (fDisp, disp) = Ui.campo(c, "Nombre de este móvil", p.getString("disp", Build.MODEL) ?: Build.MODEL)
         cx.addView(fHost); cx.addView(fTok); cx.addView(fDisp)
         col.addView(cx)
@@ -85,7 +85,7 @@ class MainActivity : Activity() {
             if (up != null) return
             val falta = when {
                 host.text.isBlank() -> "Falta la dirección del PC"
-                token.text.trim().length < 8 -> "La clave debe tener al menos 8 caracteres"
+                token.text.isNotBlank() && token.text.trim().length < 8 -> "La clave, si la usas, debe tener al menos 8 caracteres"
                 else -> ""
             }
             motivo.text = falta
@@ -130,8 +130,8 @@ class MainActivity : Activity() {
 
         probar.setOnClickListener {
             if (up != null) { escribir("⚠ Espera a que termine la copia en curso."); return@setOnClickListener }
-            if (host.text.isBlank() || token.text.trim().length < 8) {
-                escribir("⚠ Para probar, rellena la dirección del PC y la clave."); return@setOnClickListener
+            if (host.text.isBlank() || (token.text.isNotBlank() && token.text.trim().length < 8)) {
+                escribir("⚠ Para probar, rellena la dirección del PC (y una clave válida si la usas)."); return@setOnClickListener
             }
             if (!permiso()) return@setOnClickListener
             val dir = File(carpeta.text.toString().trim(), "_prueba_sistema")
@@ -147,7 +147,7 @@ class MainActivity : Activity() {
             Thread {
                 var inf: Prueba.Informe? = null
                 try {
-                    if (!up!!.ping()) escribir("❌ El receptor no responde o la clave es incorrecta.")
+                    if (!up!!.ping()) escribir("❌ El receptor no responde o la clave no coincide (si el receptor tiene clave, escríbela; si no, déjala vacía).")
                     else inf = Prueba.ejecutar(base, tk, nombre, dir, { escribir(it) },
                         { a, b -> runOnUiThread { bar.max = b; bar.progress = a; estado.text = "Prueba: $a de $b" } })
                 } catch (e: Exception) { escribir("❌ ${e.javaClass.simpleName}: ${e.message}") }
@@ -183,7 +183,7 @@ class MainActivity : Activity() {
             bar.progress = 0; bar.visibility = android.view.View.VISIBLE
             Thread {
                 try {
-                    if (!u.ping()) escribir("❌ El receptor no responde o la clave es incorrecta.") else u.ejecutar(dir)
+                    if (!u.ping()) escribir("❌ El receptor no responde o la clave no coincide (si el receptor tiene clave, escríbela; si no, déjala vacía).") else u.ejecutar(dir)
                 } catch (e: Exception) { escribir("❌ ${e.javaClass.simpleName}: ${e.message}") }
                 runOnUiThread {
                     up = null; boton.text = "Copiar ahora"; validar()

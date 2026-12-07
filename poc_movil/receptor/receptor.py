@@ -163,7 +163,8 @@ def crear_handler(alm: Almacen):
 
         def _auth(self) -> bool:
             import hmac
-            if not hmac.compare_digest(self.headers.get("X-Token", ""), alm.token):
+            # clave vacía en el receptor = sin autenticación (decisión de Ant); con clave se exige siempre
+            if alm.token and not hmac.compare_digest(self.headers.get("X-Token", ""), alm.token):
                 self._json(401, {"ok": False, "error": "token"})
                 return False
             return True
@@ -314,14 +315,75 @@ def iniciar_descubrimiento(puerto_http: int, nombre: str | None = None,
     return sock, t
 
 
+def ruta_config_por_defecto() -> Path:
+    return Path.home() / ".copia_poc" / "receptor.json"
+
+
+def cargar_config(ruta: Path) -> dict:
+    try:
+        d = json.loads(Path(ruta).read_text("utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def guardar_config(ruta: Path, destino: str, token: str) -> None:
+    ruta = Path(ruta)
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    tmp = ruta.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"destino": destino, "token": token}, indent=1, ensure_ascii=False), "utf-8")
+    try:
+        os.chmod(tmp, 0o600)  # el token es secreto; en Windows no tiene efecto
+    except OSError:
+        pass
+    os.replace(tmp, ruta)
+
+
+def enmascarar(token: str) -> str:
+    return token[:2] + "*" * max(len(token) - 2, 0) if len(token) > 2 else "*" * len(token)
+
+
+def resolver_config(destino_arg, token_arg, ruta: Path):
+    """Devuelve (destino, token, origen_destino, origen_token, guardado).
+    Argumentos > config guardada. La clave es opcional: token_arg=None significa "no indicada"
+    y "" significa "sin clave" a propósito. Si algo cambia lo guardado, se guarda."""
+    cfg = cargar_config(ruta)
+    destino = destino_arg or cfg.get("destino")
+    if token_arg is not None:
+        token, ot = token_arg, "argumentos"
+    elif isinstance(cfg.get("token"), str):
+        token, ot = cfg["token"], "configuración guardada"
+    else:
+        token, ot = "", "por defecto (sin clave)"
+    if not destino:
+        raise SystemExit(f"Falta --destino y no hay configuración guardada en {ruta}. "
+                         "Arranca una vez con --destino (y --token si quieres clave) y se guardará.")
+    if token and len(token) < 8:
+        raise SystemExit("la clave, si se usa, debe tener al menos 8 caracteres (o déjala vacía para no usar clave)")
+    od = "argumentos" if destino_arg else "configuración guardada"
+    guardado = False
+    if destino != cfg.get("destino") or token != cfg.get("token", ""):
+        guardar_config(ruta, str(destino), token)
+        guardado = True
+    return str(destino), token, od, ot, guardado
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Receptor POC de copias de móvil")
-    ap.add_argument("--destino", required=True)
-    ap.add_argument("--token", required=True, help="clave compartida con la app (mín. 8 caracteres)")
+    ap.add_argument("--destino", help="carpeta de destino (se guarda para la próxima vez)")
+    ap.add_argument("--token", help="clave compartida con la app (opcional; vacía = sin clave; si se usa, mín. 8 caracteres). Se guarda para la próxima vez")
     ap.add_argument("--puerto", type=int, default=8765)
+    ap.add_argument("--config", default=None, help=f"archivo de configuración (por defecto {ruta_config_por_defecto()})")
     a = ap.parse_args()
-    if len(a.token) < 8:
-        raise SystemExit("el token debe tener al menos 8 caracteres")
+    ruta = Path(a.config) if a.config else ruta_config_por_defecto()
+    a.destino, a.token, od, ot, guardado = resolver_config(a.destino, a.token, ruta)
+    print(f"Destino: {a.destino}  (de {od})")
+    if a.token:
+        print(f"Clave:   {enmascarar(a.token)}  (de {ot})")
+    else:
+        print(f"Clave:   (vacía, SIN autenticación; de {ot})")
+        print("Aviso: cualquier dispositivo de la red local puede enviar ficheros a este PC. Usa una clave si la red no es de confianza.")
+    print(f"Configuración {'guardada en' if guardado else 'ya guardada en'} {ruta}")
     srv = crear_servidor(Path(a.destino), a.token, puerto=a.puerto)
     srv.almacen.salida = print  # type: ignore[attr-defined]
     try:

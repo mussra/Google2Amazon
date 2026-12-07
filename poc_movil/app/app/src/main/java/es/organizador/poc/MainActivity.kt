@@ -2,11 +2,17 @@ package es.organizador.poc
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.view.Gravity
 import android.view.WindowManager
 import android.widget.*
 import java.io.File
@@ -15,44 +21,96 @@ class MainActivity : Activity() {
     private lateinit var log: TextView
     private lateinit var bar: ProgressBar
     private lateinit var boton: Button
+    private lateinit var estado: TextView
+    private lateinit var scrollLog: ScrollView
     private var up: Uploader? = null
+    private val registro = SpannableStringBuilder()
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val p = getSharedPreferences("poc", MODE_PRIVATE)
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32) }
-        fun campo(hint: String, v: String) = EditText(this).apply { this.hint = hint; setText(v); setSingleLine() }.also { col.addView(it) }
-        val host = campo("IP:puerto del PC (ej. 192.168.1.20:8765)", p.getString("host", "") ?: "")
-        val token = campo("Token", p.getString("token", "") ?: "")
-        val disp = campo("Nombre de este móvil", p.getString("disp", Build.MODEL) ?: Build.MODEL)
-        val carpeta = campo("Carpeta a copiar", p.getString("carpeta", "/sdcard/POC_copia") ?: "/sdcard/POC_copia")
-        val buscar = Button(this).apply { text = "🔍 Buscar PC en la red" }.also { col.addView(it) }
-        buscar.setOnClickListener { buscarPc(host, buscar) }
-        boton = Button(this).apply { text = "Copiar ahora" }.also { col.addView(it) }
-        bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).also { col.addView(it) }
-        log = TextView(this).apply { textSize = 12f }
-        col.addView(ScrollView(this).apply { addView(log) }, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(col)
+        val c = this
 
+        val raiz = ScrollView(this).apply { setBackgroundColor(Ui.FONDO); isFillViewport = true }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val pad = Ui.dp(c, 18)
+        col.setPadding(pad, pad, pad, pad)
+        raiz.addView(col)
+        raiz.setOnApplyWindowInsetsListener { v, ins ->
+            @Suppress("DEPRECATION")
+            col.setPadding(pad + ins.systemWindowInsetLeft, pad + ins.systemWindowInsetTop,
+                pad + ins.systemWindowInsetRight, pad + ins.systemWindowInsetBottom)
+            ins
+        }
+
+        col.addView(Ui.texto(c, "Copia de seguridad", 26f, Ui.TEXTO, true))
+        col.addView(Ui.texto(c, "Envía tus archivos al PC por WiFi, con verificación de cada fichero.", 14f, Ui.TEXTO2)
+            .apply { setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 16)) })
+
+        // --- Conexión ---
+        val cx = Ui.tarjeta(c, "Conexión")
+        estado = Ui.texto(c, "Sin conexión configurada", 14f, Ui.TEXTO2).apply { setPadding(0, Ui.dp(c, 8), 0, 0) }
+        cx.addView(estado)
+        val buscar = Ui.botonSecundario(c, "Buscar PC en la red")
+        cx.addView(buscar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(c, 12) })
+        val (fHost, host) = Ui.campo(c, "Dirección del PC (IP:puerto)", p.getString("host", "") ?: "", mono = true)
+        val (fTok, token) = Ui.campo(c, "Clave de acceso", p.getString("token", "") ?: "", secreto = true)
+        val (fDisp, disp) = Ui.campo(c, "Nombre de este móvil", p.getString("disp", Build.MODEL) ?: Build.MODEL)
+        cx.addView(fHost); cx.addView(fTok); cx.addView(fDisp)
+        col.addView(cx)
+        col.addView(Ui.hueco(c, 12))
+
+        // --- Qué copiar ---
+        val qc = Ui.tarjeta(c, "Qué copiar")
+        val (fCar, carpeta) = Ui.campo(c, "Carpeta del móvil", p.getString("carpeta", "/sdcard/POC_copia") ?: "/sdcard/POC_copia", mono = true)
+        qc.addView(fCar)
+        col.addView(qc)
+        col.addView(Ui.hueco(c, 16))
+
+        boton = Ui.botonPrimario(c, "Copiar ahora")
+        col.addView(boton, LinearLayout.LayoutParams(-1, -2))
+        bar = Ui.barra(c).apply { visibility = android.view.View.INVISIBLE }
+        col.addView(bar, LinearLayout.LayoutParams(-1, Ui.dp(c, 8)).apply { topMargin = Ui.dp(c, 12) })
+
+        // --- Actividad ---
+        val ac = Ui.tarjeta(c, "Actividad")
+        log = TextView(this).apply {
+            textSize = 12f; typeface = Typeface.MONOSPACE; setTextColor(Ui.TEXTO2); setTextIsSelectable(true)
+            setPadding(0, Ui.dp(c, 8), 0, 0)
+        }
+        scrollLog = ScrollView(this)
+        scrollLog.addView(log)
+        ac.addView(scrollLog, LinearLayout.LayoutParams(-1, Ui.dp(c, 220)))
+        col.addView(ac)
+        setContentView(raiz)
+
+        if (host.text.isNotBlank()) estado.text = "Último PC: ${host.text}"
+        buscar.setOnClickListener { buscarPc(host, buscar) }
         if (host.text.isBlank()) buscarPc(host, buscar)
+
         boton.setOnClickListener {
             if (up != null) { up?.cancelado = true; return@setOnClickListener }
             if (!permiso()) return@setOnClickListener
             p.edit().putString("host", host.text.toString()).putString("token", token.text.toString())
                 .putString("disp", disp.text.toString()).putString("carpeta", carpeta.text.toString()).apply()
-            val raiz = File(carpeta.text.toString())
-            if (!raiz.isDirectory) { escribir("La carpeta no existe: ${raiz.path}"); return@setOnClickListener }
+            val dir = File(carpeta.text.toString())
+            if (!dir.isDirectory) { escribir("❌ La carpeta no existe: ${dir.path}"); return@setOnClickListener }
             val u = Uploader("http://" + host.text.toString().trim(), token.text.toString().trim(),
                 disp.text.toString().trim().ifEmpty { Build.MODEL }, { escribir(it) },
-                { a, b -> runOnUiThread { bar.max = b; bar.progress = a } })
+                { a, b -> runOnUiThread { bar.max = b; bar.progress = a; estado.text = "Copiando $a de $b" } })
             up = u
-            boton.text = "Detener"
+            boton.text = "Detener"; Ui.estiloPrimarioDetener(boton, c)
+            bar.progress = 0; bar.visibility = android.view.View.VISIBLE
             Thread {
                 try {
-                    if (!u.ping()) escribir("❌ El receptor no responde o el token es incorrecto.") else u.ejecutar(raiz)
+                    if (!u.ping()) escribir("❌ El receptor no responde o la clave es incorrecta.") else u.ejecutar(dir)
                 } catch (e: Exception) { escribir("❌ ${e.javaClass.simpleName}: ${e.message}") }
-                runOnUiThread { up = null; boton.text = "Copiar ahora" }
+                runOnUiThread {
+                    up = null; boton.text = "Copiar ahora"; Ui.estiloPrimarioNormal(boton, c)
+                    estado.text = "Terminado: ${u.enviados} enviados, ${u.iguales} ya estaban, ${u.errores} errores"
+                    estado.setTextColor(if (u.errores == 0) Ui.OK else Ui.AVISO)
+                }
             }.start()
         }
     }
@@ -70,20 +128,30 @@ class MainActivity : Activity() {
     }
 
     private fun buscarPc(host: EditText, btn: Button) {
-        btn.isEnabled = false; btn.text = "Buscando..."
+        Ui.deshabilitar(btn, this, true); btn.text = "Buscando..."
+        estado.setTextColor(Ui.TEXTO2); estado.text = "Buscando receptores en la red..."
         Thread {
             val destinos = listOfNotNull("255.255.255.255", difusionSubred())
             val r = try { Discovery.buscar(destinos = destinos) } catch (e: Exception) { emptyList() }
             runOnUiThread {
-                btn.isEnabled = true; btn.text = "🔍 Buscar PC en la red"
+                Ui.deshabilitar(btn, this, false); btn.text = "Buscar PC en la red"
                 when {
-                    r.isEmpty() -> escribir("No se encontró ningún receptor. Comprueba que está abierto en el PC, que el móvil está en el mismo WiFi y que el firewall permite Python (UDP 8766). Puedes escribir IP:puerto a mano.")
-                    r.size == 1 -> { host.setText(r[0].hostPuerto); escribir("Encontrado: ${r[0]}") }
-                    else -> android.app.AlertDialog.Builder(this).setTitle("Elige el PC")
-                        .setItems(r.map { it.toString() }.toTypedArray()) { _, i -> host.setText(r[i].hostPuerto); escribir("Elegido: ${r[i]}") }.show()
+                    r.isEmpty() -> {
+                        estado.setTextColor(Ui.AVISO); estado.text = "No se encontró ningún PC"
+                        escribir("No se encontró ningún receptor. Comprueba que está abierto en el PC, que el móvil está en el mismo WiFi y que el firewall permite Python (UDP 8766). Puedes escribir la dirección a mano.")
+                    }
+                    r.size == 1 -> elegido(host, r[0])
+                    else -> android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Elige el PC")
+                        .setItems(r.map { it.toString() }.toTypedArray()) { _, i -> elegido(host, r[i]) }.show()
                 }
             }
         }.start()
+    }
+
+    private fun elegido(host: EditText, r: Receptor) {
+        host.setText(r.hostPuerto)
+        estado.setTextColor(Ui.OK); estado.text = "PC encontrado: ${r.nombre}"
+        escribir("Encontrado: $r")
     }
 
     private fun permiso(): Boolean {
@@ -96,5 +164,19 @@ class MainActivity : Activity() {
         return true
     }
 
-    private fun escribir(t: String) = runOnUiThread { log.append(t + "\n") }
+    private fun escribir(t: String) = runOnUiThread {
+        val color = when {
+            t.startsWith("✅") -> Ui.OK
+            t.startsWith("❌") -> Ui.ERROR
+            t.startsWith("⚠") -> Ui.AVISO
+            t.startsWith("⏭") -> Ui.TEXTO2
+            else -> Ui.TEXTO
+        }
+        val ini = registro.length
+        registro.append(t).append('\n')
+        registro.setSpan(ForegroundColorSpan(color), ini, registro.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        if (registro.length > 60000) registro.delete(0, registro.length - 40000)
+        log.text = registro
+        scrollLog.post { scrollLog.fullScroll(android.view.View.FOCUS_DOWN) }
+    }
 }

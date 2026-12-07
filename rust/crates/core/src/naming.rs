@@ -1,0 +1,132 @@
+//! Patrón de renombrado dinámico (equivale a SyncEngine.resolver_nombre_dinamico).
+use chrono::{DateTime, Local};
+use regex::Regex;
+use std::path::Path;
+use std::time::SystemTime;
+
+/// Traduce el reemplazo estilo Python (\1, \g<nombre>) al de Rust (${1}, ${nombre}).
+pub fn reemplazo_python_a_rust(r: &str) -> String {
+    let c: Vec<char> = r.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        match c[i] {
+            '$' => out.push_str("$$"),
+            '\\' if i + 1 < c.len() && c[i + 1].is_ascii_digit() => {
+                out.push_str(&format!("${{{}}}", c[i + 1]));
+                i += 1;
+            }
+            '\\' if i + 2 < c.len() && c[i + 1] == 'g' && c[i + 2] == '<' => {
+                if let Some(fin) = c[i + 3..].iter().position(|x| *x == '>') {
+                    let nombre: String = c[i + 3..i + 3 + fin].iter().collect();
+                    out.push_str(&format!("${{{nombre}}}"));
+                    i += 3 + fin;
+                } else {
+                    out.push('\\');
+                }
+            }
+            '\\' if i + 1 < c.len() && c[i + 1] == '\\' => {
+                out.push('\\');
+                i += 1;
+            }
+            x => out.push(x),
+        }
+        i += 1;
+    }
+    out
+}
+
+fn usuario() -> String {
+    std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default()
+}
+
+fn equipo() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .or_else(|_| std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()))
+        .unwrap_or_default()
+}
+
+pub fn stem(p: &Path) -> String {
+    p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+pub fn resolver_nombre_dinamico(
+    patron: &str,
+    archivo: &Path,
+    secuencial: usize,
+    regex_busca: &str,
+    regex_reemplaza: &str,
+) -> String {
+    let f_mtime: DateTime<Local> = std::fs::metadata(archivo)
+        .and_then(|m| m.modified())
+        .unwrap_or_else(|_| SystemTime::now())
+        .into();
+    let f_actual: DateTime<Local> = Local::now();
+    let mut nombre_base = stem(archivo);
+    if !regex_busca.is_empty() {
+        if let Ok(re) = Regex::new(regex_busca) {
+            nombre_base = re.replace_all(&nombre_base, reemplazo_python_a_rust(regex_reemplaza).as_str()).to_string();
+        }
+    }
+    let seq = format!("{secuencial:04}");
+    let fmt = |d: &DateTime<Local>, f: &str| d.format(f).to_string();
+    let dir = archivo.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let tokens: Vec<(&str, String)> = vec![
+        ("{nombre_origen}", nombre_base.clone()),
+        ("{secuencial}", seq.clone()),
+        ("{fecha_fichero}", fmt(&f_mtime, "%Y_%m_%d")),
+        ("{año}", fmt(&f_mtime, "%Y")),
+        ("{mes}", fmt(&f_mtime, "%m")),
+        ("{dia}", fmt(&f_mtime, "%d")),
+        ("{fecha_actual}", fmt(&f_actual, "%Y_%m_%d")),
+        ("{directorio}", dir.clone()),
+        ("{usuario}", usuario()),
+        ("{equipo}", equipo()),
+        ("{source_name}", nombre_base),
+        ("{sequential}", seq),
+        ("{file_date}", fmt(&f_mtime, "%Y_%m_%d")),
+        ("{year}", fmt(&f_mtime, "%Y")),
+        ("{month}", fmt(&f_mtime, "%m")),
+        ("{day}", fmt(&f_mtime, "%d")),
+        ("{current_date}", fmt(&f_actual, "%Y_%m_%d")),
+        ("{root_folder}", dir),
+    ];
+    let mut r = patron.to_string();
+    for (t, v) in tokens {
+        r = r.replace(t, &v);
+    }
+    r.chars().filter(|c| !matches!(c, '\\' | '*' | '?' | ':' | '"' | '<' | '>' | '|')).collect::<String>().trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reemplazo() {
+        assert_eq!(reemplazo_python_a_rust(r"\1_x\g<n>$"), "${1}_x${n}$$");
+    }
+
+    #[test]
+    fn tokens_y_caracteres_invalidos() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("foto uno.jpg");
+        std::fs::write(&f, b"x").unwrap();
+        let r = resolver_nombre_dinamico("{nombre_origen}_{secuencial}?*", &f, 7, "", "");
+        assert_eq!(r, "foto uno_0007");
+        let r = resolver_nombre_dinamico("{sequential}-{source_name}", &f, 12, "uno", "dos");
+        assert_eq!(r, "0012-foto dos");
+        let r = resolver_nombre_dinamico("{año}/{mes}/{dia}", &f, 1, "", "");
+        assert_eq!(r.split('/').count(), 3);
+    }
+
+    #[test]
+    fn regex_con_grupos_estilo_python() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("IMG_123.jpg");
+        std::fs::write(&f, b"x").unwrap();
+        let r = resolver_nombre_dinamico("{nombre_origen}", &f, 1, r"IMG_(\d+)", r"foto-\1");
+        assert_eq!(r, "foto-123");
+    }
+}

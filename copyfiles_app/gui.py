@@ -27,6 +27,7 @@ from .models import AppConfig
 from .persistence import HashCache, HistoryManager
 from .sync_engine import SyncEngine, SyncEngineMulti
 from .android_dialog import AndroidImportDialog
+from .android_export_dialog import AndroidExportDialog
 from .motor_dialog import MotorDialog
 from .dup_rules import decidir_grupo, parsear_reglas, ReglaInvalida
 
@@ -181,6 +182,10 @@ class CopyFilesApp:
                                           command=self._abrir_android, width=220,
                                           fg_color="#2e7d32", hover_color="#1b5e20")
         self.btn_android.grid(row=0, column=3, padx=10, pady=5)
+        self.btn_android_exp = ctk.CTkButton(frame_rutas, text="📤 Exportar al móvil (ADB)",
+                                              command=self._abrir_exportar_android, width=220,
+                                              fg_color="#2e7d32", hover_color="#1b5e20")
+        self.btn_android_exp.grid(row=2, column=3, padx=10, pady=5)
         self.btn_motor = ctk.CTkButton(frame_rutas, text="⚙️ Motor avanzado (espejo, multidestino, reglas)",
                                         command=self._abrir_motor, width=220)
         self.btn_motor.grid(row=1, column=3, padx=10, pady=5)
@@ -448,6 +453,10 @@ class CopyFilesApp:
     def _abrir_motor(self) -> None:
         self._guardar_config_live()
         MotorDialog(self)
+
+    def _abrir_exportar_android(self) -> None:
+        self._guardar_config_live()
+        AndroidExportDialog(self)
 
     def _abrir_android(self) -> None:
         self._guardar_config_live()

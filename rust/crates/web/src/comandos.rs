@@ -19,8 +19,14 @@ USO
   organizador copiar     --origen DIR [--origen DIR2 ...] --destino DIR [--destino DIR2 ...] [opciones]
   organizador duplicados DIR [DIR2 ...] [opciones]
   organizador espejo     --origen DIR --destino DIR [--destino DIR2 ...] [opciones]
+  organizador borrar-duplicados --plan FICHERO.json [--definitivo] [--simular]
   organizador gui        abre la interfaz gráfica (también al hacer doble clic sin argumentos)
   organizador version
+
+BORRAR-DUPLICADOS (elimina lo que marcaste; plan = lista de {conservar: [rutas], eliminar: [rutas]} en JSON)
+  Antes de borrar cada fichero comprueba (SHA-256) que sigue habiendo una copia conservada idéntica.
+  Va a la papelera del sistema. --definitivo borra sin papelera. --simular no toca nada.
+  `duplicados ... --json` imprime los grupos en una línea JSON (para interfaces).
 
 COPIAR (copia con verificación; por defecto solo fotos y NO borra nada del origen)
   --todo                 incluir también vídeos, documentos y otros tipos
@@ -68,7 +74,7 @@ pub fn dividir(linea: &str) -> Result<Vec<String>, String> {
 /// ¿El comando borra algo (mover o borrar sobrantes) sin simular? Para pedir confirmación.
 pub fn es_destructivo(args: &[String]) -> bool {
     let t = |n: &str| args.iter().any(|a| a == n);
-    !t("--simular") && (t("--mover") || t("--borrar-sobrantes"))
+    !t("--simular") && (t("--mover") || t("--borrar-sobrantes") || args.first().map(|a| a == "borrar-duplicados").unwrap_or(false))
 }
 
 struct Args {
@@ -81,12 +87,13 @@ struct Args {
     colision: Option<String>,
     config: Option<String>,
     cache: Option<String>,
+    plan: Option<String>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
     let mut it = args.iter().cloned();
     let cmd = it.next().unwrap_or_default();
-    let mut a = Args { cmd, pos: vec![], origen: vec![], destino: vec![], flags: vec![], patron: None, colision: None, config: None, cache: None };
+    let mut a = Args { cmd, pos: vec![], origen: vec![], destino: vec![], flags: vec![], patron: None, colision: None, config: None, cache: None, plan: None };
     while let Some(x) = it.next() {
         let mut val = |n: &str| it.next().ok_or_else(|| format!("{n} necesita un valor"));
         match x.as_str() {
@@ -96,6 +103,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--colision" => a.colision = Some(val("--colision")?),
             "--config" => a.config = Some(val("--config")?),
             "--cache" => a.cache = Some(val("--cache")?),
+            "--plan" => a.plan = Some(val("--plan")?),
             s if s.starts_with("--") => a.flags.push(s.trim_start_matches("--").to_string()),
             _ => a.pos.push(x),
         }
@@ -119,7 +127,7 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
     };
     let f = |n: &str| a.flags.iter().any(|x| x == n);
     for x in &a.flags {
-        let ok = ["todo", "mover", "hash", "saltar-iguales", "simular", "completo", "vacios", "borrar-sobrantes", "papelera", "contenido", "help", "sin-navegador"];
+        let ok = ["todo", "mover", "hash", "saltar-iguales", "simular", "completo", "vacios", "borrar-sobrantes", "papelera", "contenido", "help", "sin-navegador", "json", "definitivo"];
         if !ok.contains(&x.as_str()) { err(&format!("Opción desconocida: --{x}\n\n{AYUDA}")); return 2; }
     }
     match a.cmd.as_str() {
@@ -157,8 +165,15 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
             let cache = a.cache.as_ref().map(|p| HashCache::abrir(&PathBuf::from(p)));
             let s2 = sal.clone();
             let (grupos, m) = buscar_duplicados_con_cache(&a.pos, &o, &cancelar, &move |s| s2(s, true), cache.as_ref());
+            if f("json") {
+                let v: Vec<serde_json::Value> = grupos.iter().map(|g| serde_json::json!({"size": g[0].size, "files": g.iter().map(|n| serde_json::json!({
+                    "path": n.path,
+                    "mtime": std::fs::metadata(&n.path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0)})).collect::<Vec<_>>()})).collect();
+                out(&format!("JSON:{}", serde_json::Value::Array(v)));
+            }
             let mut liberable = 0u64;
             for (i, g) in grupos.iter().enumerate() {
+                if f("json") { break; }
                 out(&format!("Grupo {} ({} ficheros, {} bytes cada uno):", i + 1, g.len(), g[0].size));
                 for n in g { out(&format!("  {}", n.path)); }
                 liberable += g[0].size * (g.len() as u64 - 1);
@@ -166,6 +181,16 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
             out(&format!("Resumen: {} grupos, {:.2} MB liberables, {} ficheros analizados, {} hasheados ({} desde caché), {:.0} ms. No se ha borrado nada.",
                 grupos.len(), liberable as f64 / 1_048_576.0, m.ficheros, m.hasheados, m.desde_cache, m.tiempo_ms));
             0
+        }
+        "borrar-duplicados" => {
+            let Some(pf) = a.plan.as_ref() else { err(&format!("borrar-duplicados necesita --plan FICHERO.json\n\n{AYUDA}")); return 2; };
+            let txt = match std::fs::read_to_string(pf) { Ok(t) => t, Err(e) => { err(&format!("No se puede leer el plan: {e}")); return 1; } };
+            let plan = match organizador_core::borrado_dup::leer_plan(&txt) { Ok(p) => p, Err(e) => { err(&e); return 2; } };
+            let (sal2, simular, def) = (sal.clone(), f("simular"), f("definitivo"));
+            let r = organizador_core::borrado_dup::aplicar(&plan, def, simular, &cancelar, &move |m, e| sal2(m, e));
+            out(&format!("Resumen: {} {} ({:.2} MB), {} errores.{}", r.eliminados, if simular { "ficheros se eliminarían" } else if def { "ficheros eliminados definitivamente" } else { "ficheros enviados a la papelera" },
+                r.bytes as f64 / 1_048_576.0, r.errores, if simular { " Simulación: no se ha borrado nada." } else { "" }));
+            if r.errores > 0 { 1 } else { 0 }
         }
         "espejo" => {
             if a.origen.len() != 1 || a.destino.is_empty() { err(&format!("espejo necesita un --origen y al menos un --destino\n\n{AYUDA}")); return 2; }

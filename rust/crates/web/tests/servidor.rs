@@ -53,8 +53,23 @@ fn copia_y_duplicados_por_la_api() {
     let body = serde_json::json!({"args":["duplicados",o.to_str().unwrap()]});
     http(p, "POST", "/api/run", None, Some(&t), &body.to_string());
     let v = esperar(p, &t);
-    assert!(v["log"].to_string().contains("Grupo 1 (2 ficheros"), "{v}");
+    assert_eq!(v["grupos"][0]["files"].as_array().unwrap().len(), 2, "{v}");
     assert!(o.join("a.jpg").exists() && o.join("b.jpg").exists(), "duplicados no borra");
+    // plan de borrado: conserva a.jpg, elimina b.jpg (definitivo para que el test no dependa de la papelera)
+    let (a, b) = (o.join("a.jpg"), o.join("b.jpg"));
+    let plan = serde_json::json!([{"conservar":[a.to_str().unwrap()],"eliminar":[b.to_str().unwrap()]}]);
+    let (_, r) = http(p, "POST", "/api/plan", None, Some(&t), &plan.to_string());
+    let r: serde_json::Value = serde_json::from_str(&r).unwrap();
+    assert_eq!(r["ok"], true, "{r}");
+    let body = serde_json::json!({"args":["borrar-duplicados","--plan",r["ruta"].as_str().unwrap(),"--simular"]});
+    http(p, "POST", "/api/run", None, Some(&t), &body.to_string());
+    let v = esperar(p, &t);
+    assert!(a.exists() && b.exists(), "simular no borra: {v}");
+    let body = serde_json::json!({"args":["borrar-duplicados","--plan",r["ruta"].as_str().unwrap(),"--definitivo"]});
+    http(p, "POST", "/api/run", None, Some(&t), &body.to_string());
+    let v = esperar(p, &t);
+    assert_eq!(v["errores"], 0, "{v}");
+    assert!(a.exists() && !b.exists(), "borra solo lo marcado");
 }
 
 #[test]

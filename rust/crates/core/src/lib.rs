@@ -12,3 +12,4 @@ pub mod naming;
 pub mod sync;
 pub mod mirror;
 pub mod papelera;
+pub mod borrado_dup;

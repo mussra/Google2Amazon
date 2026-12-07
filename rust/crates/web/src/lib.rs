@@ -165,6 +165,11 @@ fn atender(mut c: TcpStream, st: Arc<Estado>) -> Option<()> {
                 }
             }
         }
+        ("POST", "/api/plan") => {
+            let ruta = std::env::temp_dir().join(format!("organizador_plan_{}.json", aleatorio()));
+            let ok = serde_json::from_slice::<Value>(&req.cuerpo).map(|v| v.is_array()).unwrap_or(false) && std::fs::write(&ruta, &req.cuerpo).is_ok();
+            json_resp(&mut c, if ok { json!({"ok": true, "ruta": ruta.to_string_lossy()}) } else { json!({"ok": false, "error": "Plan no válido"}) });
+        }
         ("POST", "/api/cancel") => {
             if let Some(t) = st.trabajo.lock().unwrap().clone() { t.lock().unwrap().cancelar.store(true, Ordering::Relaxed); }
             json_resp(&mut c, json!({"ok": true}));
@@ -209,16 +214,21 @@ fn lanzar(st: &Arc<Estado>, v: Value) -> Value {
         v.get("args").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default()
     };
     match args.first().map(|s| s.as_str()) {
-        Some("copiar" | "duplicados" | "espejo" | "version" | "ayuda" | "help") => {}
+        Some("copiar" | "duplicados" | "borrar-duplicados" | "espejo" | "version" | "ayuda" | "help") => {}
         _ => return json!({"ok": false, "error": "Comando no disponible aquí. Escribe «ayuda» para ver los comandos."}),
     }
+    let mut args = args;
+    if args.first().map(|s| s == "duplicados").unwrap_or(false) && !args.iter().any(|a| a == "--json") { args.push("--json".into()); }
     let t = Arc::new(Mutex::new(Trabajo::default()));
     st.bytes.store(0, Ordering::Relaxed);
     *st.trabajo.lock().unwrap() = Some(t.clone());
     let cancelar = t.lock().unwrap().cancelar.clone();
     std::thread::spawn(move || {
         let t2 = t.clone();
-        let sal: comandos::Salida = Arc::new(move |m, _| { t2.lock().unwrap().log.push(m.to_string()); });
+        let sal: comandos::Salida = Arc::new(move |m, _| {
+            let mut g = t2.lock().unwrap();
+            if let Some(j) = m.strip_prefix("JSON:") { g.grupos = serde_json::from_str(j).ok(); } else { g.log.push(m.to_string()); }
+        });
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| comandos::ejecutar(&args, sal, cancelar)));
         let mut g = t.lock().unwrap();
         match res {

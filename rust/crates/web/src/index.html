@@ -103,6 +103,7 @@ function args(){const a=[tab];const F={todo:'--todo',hash:'--hash',saltar_iguale
 function eq(){const e=document.getElementById('eq');if(tab=='consola'){e.textContent='';return}e.textContent='Equivale a:  organizador '+args().map(q).join(' ')}
 const hist=[];let hi=0;
 function ejecutarLinea(){const l=document.getElementById('linea').value.trim();if(!l||job)return;hist.push(l);hi=hist.length;
+ if(/^borrar-duplicados/.test(l)&&!/--simular/.test(l)&&!confirm('Este comando ELIMINARÁ los ficheros del plan. ¿Ejecutarlo?'))return;
  if(/--(mover|borrar-sobrantes)/.test(l)&&!/--simular/.test(l)&&!confirm('Este comando puede BORRAR ficheros (mover o quitar sobrantes). ¿Ejecutarlo?'))return;
  lanza({linea:l},'$ '+l)}
 document.getElementById('linea').addEventListener('keydown',e=>{if(e.key=='Enter')ejecutarLinea();else if(e.key=='ArrowUp'&&hi>0){document.getElementById('linea').value=hist[--hi]}else if(e.key=='ArrowDown'&&hi<hist.length){document.getElementById('linea').value=hist[++hi]||''}});
@@ -119,8 +120,33 @@ async function sondear(){const r=await api('/api/job?desde='+desde);const L=docu
  if(r.log&&r.log.length){const b=L.scrollTop+L.clientHeight>=L.scrollHeight-20;L.textContent+=r.log.join('\n')+'\n';desde=r.total;if(b)L.scrollTop=L.scrollHeight}
  if(r.hecho){clearInterval(timer);job=null;document.getElementById('go').disabled=false;document.getElementById('stop').disabled=true;document.getElementById('bar').classList.remove('ind');
   const e=document.getElementById('res');e.className=r.errores?'err':'ok';e.textContent=(r.errores?'⚠ ':'✅ ')+r.resumen;
-  if(r.grupos)document.getElementById('grupos').innerHTML=r.grupos.map((g,i)=>`<div class="grp"><b>Grupo ${i+1} · ${g.files.length} ficheros · ${(g.size/1048576).toFixed(2)} MB cada uno</b><br>${g.files.map(x=>x.replace(/</g,'&lt;')).join('<br>')}</div>`).join('')||''}}
+  if(r.grupos&&tab=='duplicados')mostrarGrupos(r.grupos);else if(r.borrado)document.getElementById('grupos').innerHTML=''}}
 function cancelar(){api('/api/cancel',{method:'POST',body:'{}'});document.getElementById('stop').disabled=true}
 function salir(){if(confirm('¿Cerrar el Organizador?'))api('/api/salir',{method:'POST',body:'{}'}).catch(()=>{}).finally(()=>document.body.innerHTML='<p style="padding:40px">Organizador cerrado. Ya puedes cerrar esta pestaña.</p>')}
+let GR=[];const esc=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+const fmtF=t=>t?new Date(t*1000).toLocaleString():'';const mb=b=>(b/1048576).toFixed(2)+' MB';
+function mostrarGrupos(g){GR=g.map(x=>({size:x.size,files:x.files.map(f=>({...f,keep:true}))}));pintaGrupos()}
+function regla(k){GR.forEach(g=>{let w=-1;const F=g.files;
+ if(k=='viejo')w=F.reduce((b,f,i)=>f.mtime<F[b].mtime?i:b,0);
+ else if(k=='nuevo')w=F.reduce((b,f,i)=>f.mtime>F[b].mtime?i:b,0);
+ else if(k=='corta')w=F.reduce((b,f,i)=>f.path.length<F[b].path.length?i:b,0);
+ else if(k.startsWith('c')){const c=O[+k.slice(1)];w=F.findIndex(f=>f.path.startsWith(c));}
+ if(w>=0)F.forEach((f,i)=>f.keep=i==w)});pintaGrupos()}
+function alternaF(i,j){const g=GR[i],f=g.files[j];if(f.keep&&g.files.filter(x=>x.keep).length<2){const e=document.getElementById('gm'+i);if(e){e.textContent='Tiene que quedar al menos una copia';setTimeout(()=>e.textContent='',1800)}return}f.keep=!f.keep;pintaGrupos()}
+function totales(){let n=0,b=0;GR.forEach(g=>g.files.forEach(f=>{if(!f.keep){n++;b+=g.size}}));return[n,b]}
+function pintaGrupos(){const el=document.getElementById('grupos');if(!GR.length){el.innerHTML='';return}
+ const [n,b]=totales();const sc=window.scrollY;
+ const rb=O.map((c,i)=>`<button class="mini" onclick="regla('c${i}')" title="${esc(c)}">Conservar el de ${esc(c.split(/[\\/]/).filter(Boolean).pop()||c)}</button>`).join(' ');
+ el.innerHTML=`<div class="grp" style="position:sticky;top:0;background:var(--bg2,#11151c);z-index:2"><b>${GR.length} grupos de duplicados.</b> Elige qué se conserva en cada uno, o aplica una regla a todos:<br><div style="margin:8px 0;display:flex;gap:6px;flex-wrap:wrap"><button class="mini" onclick="regla('viejo')">Conservar el más antiguo</button><button class="mini" onclick="regla('nuevo')">Conservar el más reciente</button><button class="mini" onclick="regla('corta')">Conservar la ruta más corta</button>${rb}</div>
+ <span id="tot"><b>${n}</b> ficheros se eliminarán (${mb(b)}), ${GR.reduce((a,g)=>a+g.files.length,0)-n} se conservan.</span>
+ <div style="margin-top:8px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><button class="pri" ${n?'':'disabled'} onclick="borrarMarcados()">Eliminar marcados</button><label><input type="checkbox" id="bsim"> Solo simular</label><details><summary style="cursor:pointer;color:var(--tx2)">Más opciones</summary><label><input type="checkbox" id="bdef"> Borrar definitivamente (sin papelera)</label></details></div></div>`+
+ GR.map((g,i)=>`<div class="grp"><b>Grupo ${i+1} · ${g.files.length} ficheros · ${mb(g.size)} cada uno</b> <span id="gm${i}" style="color:var(--warn)"></span>`+g.files.map((f,j)=>`<div style="display:flex;gap:10px;align-items:center;padding:4px 0;border-top:1px solid #222"><button class="mini ${f.keep?'pri':''}" style="min-width:92px;${f.keep?'':'color:#ff6b6b;border-color:#ff6b6b'}" onclick="alternaF(${i},${j})">${f.keep?'Conservar':'Eliminar'}</button><span style="word-break:break-all;${f.keep?'':'text-decoration:line-through;opacity:.7'}">${esc(f.path)}<br><small style="color:var(--tx2)">${fmtF(f.mtime)}</small></span></div>`).join('')+`</div>`).join('');window.scrollTo(0,sc)}
+async function borrarMarcados(){if(job)return;const [n,b]=totales();if(!n)return;const sim=document.getElementById('bsim').checked,def=document.getElementById('bdef').checked;
+ if(!sim&&!confirm(`Se van a eliminar ${n} ficheros (${mb(b)}) ${def?'DEFINITIVAMENTE, sin papelera':'enviándolos a la papelera'}.\nAntes de cada uno se comprueba que sigue habiendo una copia conservada idéntica.\n¿Continuar?`))return;
+ const plan=GR.map(g=>({conservar:g.files.filter(f=>f.keep).map(f=>f.path),eliminar:g.files.filter(f=>!f.keep).map(f=>f.path)})).filter(g=>g.eliminar.length);
+ const r=await api('/api/plan',{method:'POST',body:JSON.stringify(plan)});if(!r.ok){document.getElementById('res').className='err';document.getElementById('res').textContent=r.error;return}
+ const a=['borrar-duplicados','--plan',r.ruta];if(sim)a.push('--simular');if(def)a.push('--definitivo');
+ await lanza({args:a},'$ organizador '+a.map(q).join(' '));GR=[];document.getElementById("grupos").innerHTML=""}
+
 draw();
 </script></body></html>

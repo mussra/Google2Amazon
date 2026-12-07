@@ -27,6 +27,8 @@ from .models import AppConfig
 from .persistence import HashCache, HistoryManager
 from .sync_engine import SyncEngine
 from .android_dialog import AndroidImportDialog
+from .motor_dialog import MotorDialog
+from .dup_rules import decidir_grupo, parsear_reglas, ReglaInvalida
 
 logger = logging.getLogger(__name__)
 
@@ -179,6 +181,9 @@ class CopyFilesApp:
                                           command=self._abrir_android, width=220,
                                           fg_color="#2e7d32", hover_color="#1b5e20")
         self.btn_android.grid(row=0, column=3, padx=10, pady=5)
+        self.btn_motor = ctk.CTkButton(frame_rutas, text="⚙️ Motor avanzado (espejo, multidestino, reglas)",
+                                        command=self._abrir_motor, width=220)
+        self.btn_motor.grid(row=1, column=3, padx=10, pady=5)
 
         self.lbl_destino = ctk.CTkLabel(frame_rutas, text=self.t("lbl_destino"))
         self.lbl_destino.grid(row=1, column=0, padx=10, pady=5, sticky="w")
@@ -440,6 +445,10 @@ class CopyFilesApp:
     # ------------------------------------------------------------------
     # Helpers de rutas / carpetas
     # ------------------------------------------------------------------
+    def _abrir_motor(self) -> None:
+        self._guardar_config_live()
+        MotorDialog(self)
+
     def _abrir_android(self) -> None:
         self._guardar_config_live()
         AndroidImportDialog(self)
@@ -561,6 +570,12 @@ class CopyFilesApp:
             android_roots=self.config.android_roots, android_hilos=self.config.android_hilos,
             android_verificar_hash=self.config.android_verificar_hash,
             android_borrar_tras_verificar=self.config.android_borrar_tras_verificar,
+            destinos_extra=self.config.destinos_extra, verificar_copia=self.config.verificar_copia,
+            mascara_incluir=self.config.mascara_incluir, mascara_excluir=self.config.mascara_excluir,
+            dup_modo_criba=self.config.dup_modo_criba, dup_hash_parcial=self.config.dup_hash_parcial,
+            dup_reglas=self.config.dup_reglas, dup_proteger_regex=self.config.dup_proteger_regex,
+            espejo_borrar_sobrantes=self.config.espejo_borrar_sobrantes,
+            espejo_comparar=self.config.espejo_comparar,
         )
 
     def _guardar_config_live(self) -> None:
@@ -670,7 +685,9 @@ class CopyFilesApp:
             incluir_fotos=self.chk_fotos_var.get(), incluir_videos=self.chk_videos_var.get(),
             incluir_docs=self.chk_docs_var.get(), incluir_otros=self.chk_otros_var.get(),
             filtrar_por_nombre=self.chk_dup_nombre_var.get(), filtrar_por_tamano=self.chk_dup_tamano_var.get(),
-            max_hilos=hilos,
+            max_hilos=hilos, modo_criba=self.config.dup_modo_criba,
+            hash_parcial=self.config.dup_hash_parcial,
+            mascara_incluir=self.config.mascara_incluir, mascara_excluir=self.config.mascara_excluir,
         )
 
         def ejecucion_fondo():
@@ -705,7 +722,14 @@ class CopyFilesApp:
         self.lbl_status_dup.configure(
             text=self.t("dup_status_found", num_grupos=len(self.duplicados_detectados)), text_color="#b71c1c")
 
+        try:
+            reglas = parsear_reglas(self.config.dup_reglas)
+        except ReglaInvalida as exc:
+            messagebox.showerror("Reglas de duplicados", f"{exc}\nSe usa el criterio por defecto.")
+            reglas = []
+
         for idx_grupo, (_, nodos) in enumerate(self.duplicados_detectados.items(), start=1):
+            decision = decidir_grupo([n.path for n in nodos], reglas, self.config.dup_proteger_regex)
             id_padre = self.tree_dup.insert("", "end", text=f"📦 {self.t('dup_grupo_prefijo')} {idx_grupo}", open=True)
             self.tree_dup.set(id_padre, "Ruta", "")
             self.tree_dup.set(id_padre, "Tamaño", "")
@@ -714,7 +738,7 @@ class CopyFilesApp:
             for idx, nodo in enumerate(nodos):
                 p = Path(nodo.path)
                 sz_mb = nodo.size / (1024 * 1024)
-                accion_inicial = "ELIMINAR" if idx > 0 else "MANTENER"
+                accion_inicial = decision.get(nodo.path, "MANTENER")
 
                 id_hijo = self.tree_dup.insert(id_padre, "end", text=p.name)
                 self.tree_dup.set(id_hijo, "Ruta", str(p.parent))
@@ -761,7 +785,13 @@ class CopyFilesApp:
         bytes_liberados = 0
 
         for padre in self.tree_dup.get_children():
-            for hijo in self.tree_dup.get_children(padre):
+            hijos = self.tree_dup.get_children(padre)
+            if hijos and all(self.tree_dup.item(h, "values")[2] in ("ELIMINAR", "DELETE") for h in hijos):
+                messagebox.showwarning(
+                    "Duplicados", "Un grupo tiene TODAS sus copias marcadas para eliminar. "
+                                  "Se omite ese grupo: siempre debe quedar una.")
+                continue
+            for hijo in hijos:
                 valores = self.tree_dup.item(hijo, "values")
                 if not valores or valores[2] not in ("ELIMINAR", "DELETE"):
                     continue

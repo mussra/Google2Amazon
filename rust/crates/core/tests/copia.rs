@@ -355,3 +355,24 @@ fn renombrado_por_ruta_conserva_subcarpetas_con_barras_normalizadas() {
     v.sort();
     assert_eq!(v, vec!["raiz.jpg", "viaje/dia1/a.jpg"]);
 }
+
+#[test]
+fn patron_fecha_hora_nombra_por_mtime_y_en_colision_no_pisa() {
+    let (t, cfg) = eng("{fecha_hora}", |_| {});
+    let o = t.path().join("o");
+    for (n, c) in [("a.jpg", "uno"), ("b.jpg", "dos distinto")] {
+        let p = o.join(n);
+        w(&p, c.as_bytes());
+        set_file_mtime(&p, FileTime::from_unix_time(1_662_706_288, 0)).unwrap();
+    }
+    let (_, lf) = mk_logs();
+    SyncEngine::new(cfg, t.path().join("c.json"), lf, Box::new(|_| {})).iniciar();
+    let esp = organizador_core::naming::nombre_por_fecha(1_662_706_288);
+    let v = tree(&t.path().join("d1"));
+    assert_eq!(v.len(), 2, "{v:?}");
+    assert!(v.iter().all(|n| n.starts_with(&esp) && n.ends_with(".jpg")), "{v:?}");
+    assert!(v.contains(&format!("{esp}.jpg")), "uno conserva el nombre limpio: {v:?}");
+    // mtime conservado en la copia
+    let m = std::fs::metadata(t.path().join("d1").join(format!("{esp}.jpg"))).unwrap().modified().unwrap();
+    assert_eq!(FileTime::from_system_time(m).unix_seconds(), 1_662_706_288);
+}

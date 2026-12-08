@@ -44,12 +44,12 @@ fn sha_fichero(p: &Path) -> std::io::Result<String> {
     Ok(crate::hashing::hex(&h.finalize()))
 }
 
-pub struct Almacen { pub destino: PathBuf, clave: String, estado: Mutex<BTreeMap<String, Value>>, colocar_lock: Mutex<()> }
+pub struct Almacen { pub destino: PathBuf, pub nombre_fecha: bool, clave: String, estado: Mutex<BTreeMap<String, Value>>, colocar_lock: Mutex<()> }
 
 impl Almacen {
     pub fn nuevo(destino: &Path, clave: &str) -> std::io::Result<Self> {
         std::fs::create_dir_all(destino)?;
-        Ok(Self { destino: std::fs::canonicalize(destino)?, clave: clave.into(), estado: Mutex::new(BTreeMap::new()), colocar_lock: Mutex::new(()) })
+        Ok(Self { destino: std::fs::canonicalize(destino)?, nombre_fecha: false, clave: clave.into(), estado: Mutex::new(BTreeMap::new()), colocar_lock: Mutex::new(()) })
     }
     pub fn estado(&self) -> Value { json!(*self.estado.lock().unwrap()) }
     fn evento(&self, disp: &str, campos: &[(&str, Value)]) {
@@ -60,10 +60,15 @@ impl Almacen {
         }
         d["visto"] = json!(chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
     }
-    fn destino_de(&self, disp: &str, rel: &str) -> Result<PathBuf, String> {
+    fn destino_de(&self, disp: &str, rel: &str, mtime: Option<i64>) -> Result<PathBuf, String> {
         let base = self.destino.join(limpiar_dispositivo(disp));
         std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
-        let f = base.join(ruta_segura(rel)?);
+        let mut f = base.join(ruta_segura(rel)?);
+        // Nombre por fecha de la foto (AAAAMMDD_HHMMSS + extensión original) solo si hay mtime; la carpeta no cambia.
+        if let (true, Some(m)) = (self.nombre_fecha, mtime) {
+            let ext = f.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+            f.set_file_name(format!("{}{ext}", crate::naming::nombre_por_fecha(m)));
+        }
         if f.components().any(|c| matches!(c, Component::ParentDir)) { return Err("ruta fuera de la carpeta del móvil".into()); }
         Ok(f)
     }
@@ -73,8 +78,8 @@ impl Almacen {
         for n in 1.. { let c = f.with_file_name(format!("{stem}_{n}{ext}")); if !c.exists() { break } v.push(c); }
         v
     }
-    pub fn decidir(&self, disp: &str, rel: &str, size: u64, sha: &str) -> Result<&'static str, String> {
-        let f = self.destino_de(disp, rel)?;
+    pub fn decidir(&self, disp: &str, rel: &str, size: u64, sha: &str, mtime: Option<i64>) -> Result<&'static str, String> {
+        let f = self.destino_de(disp, rel, mtime)?;
         for c in Self::candidatos(&f) { if c.is_file() && std::fs::metadata(&c).map(|m| m.len()).unwrap_or(u64::MAX) == size && sha_fichero(&c).map(|h| h == sha).unwrap_or(false) { return Ok("igual") } }
         Ok("subir")
     }
@@ -82,7 +87,7 @@ impl Almacen {
         let (mut ok, mut falta, mut dist) = (0, 0, 0); let mut res = vec![];
         for e in esperados {
             let rel = e["path"].as_str().ok_or("falta path")?; let size = e["size"].as_u64().ok_or("falta size")?; let sha = e["sha256"].as_str().ok_or("falta sha256")?.to_lowercase();
-            let f = self.destino_de(disp, rel)?;
+            let f = self.destino_de(disp, rel, e["mtime"].as_i64())?;
             let (mut estado, mut visto) = ("falta", String::new());
             for c in Self::candidatos(&f) {
                 if !c.is_file() { continue }
@@ -116,9 +121,11 @@ pub struct ConfigRecibir {
     pub puerto: u16,
     pub puerto_udp: u16,
     pub host: String,
+    /// Guardar cada fichero como AAAAMMDD_HHMMSS.ext (fecha de modificación original que manda el móvil). Sin fecha, nombre original.
+    pub nombre_fecha: bool,
 }
 impl ConfigRecibir {
-    pub fn nueva(destino: &Path) -> Self { Self { destino: destino.into(), clave: String::new(), permitir_sin_clave: false, puerto: PUERTO_DEFECTO, puerto_udp: PUERTO_DESCUBRIMIENTO, host: "0.0.0.0".into() } }
+    pub fn nueva(destino: &Path) -> Self { Self { destino: destino.into(), clave: String::new(), permitir_sin_clave: false, puerto: PUERTO_DEFECTO, puerto_udp: PUERTO_DESCUBRIMIENTO, host: "0.0.0.0".into(), nombre_fecha: false } }
 }
 
 pub struct Receptor { pub puerto: u16, pub puerto_udp: Option<u16>, pub modo: &'static str, pub almacen: Arc<Almacen>, parar: Arc<AtomicBool>, hilos: Vec<std::thread::JoinHandle<()>> }
@@ -130,7 +137,9 @@ impl Receptor {
 pub fn iniciar(c: &ConfigRecibir, log: LogRec) -> Result<Receptor, String> {
     if c.clave.is_empty() && !c.permitir_sin_clave { return Err("Sin clave no se escucha por defecto: indica una clave, o elige de forma explícita escuchar SIN clave (solo WiFi de casa).".into()); }
     if !c.clave.is_empty() && c.clave.chars().count() < 8 { return Err("La clave debe tener al menos 8 caracteres.".into()); }
-    let alm = Arc::new(Almacen::nuevo(&c.destino, &c.clave).map_err(|e| format!("destino: {e}"))?);
+    let mut alm = Almacen::nuevo(&c.destino, &c.clave).map_err(|e| format!("destino: {e}"))?;
+    alm.nombre_fecha = c.nombre_fecha;
+    let alm = Arc::new(alm);
     let l = TcpListener::bind((c.host.as_str(), c.puerto)).map_err(|e| format!("no se pudo abrir el puerto {}: {e}", c.puerto))?;
     let puerto = l.local_addr().map_err(|e| e.to_string())?.port();
     let parar = Arc::new(AtomicBool::new(false));
@@ -208,7 +217,7 @@ fn conexion(s: TcpStream, a: &Almacen, log: &LogRec, parar: &AtomicBool) -> std:
                 let res: Result<Value, String> = (|| match path {
                     "/api/v1/manifest" => {
                         let fs = j["files"].as_array().ok_or("falta files")?; let mut v = vec![];
-                        for f in fs { let rel = f["path"].as_str().ok_or("falta path")?; let ac = a.decidir(&disp, rel, f["size"].as_u64().ok_or("falta size")?, f["sha256"].as_str().ok_or("falta sha256")?)?; if ac == "igual" { a.evento(&disp, &[("iguales", json!(1))]); } v.push(json!({"path": rel, "accion": ac})); }
+                        for f in fs { let rel = f["path"].as_str().ok_or("falta path")?; let ac = a.decidir(&disp, rel, f["size"].as_u64().ok_or("falta size")?, f["sha256"].as_str().ok_or("falta sha256")?, f["mtime"].as_i64())?; if ac == "igual" { a.evento(&disp, &[("iguales", json!(1))]); } v.push(json!({"path": rel, "accion": ac})); }
                         a.evento(&disp, &[("estado", json!("comparando")), ("ultimo_manifest", json!(fs.len()))]);
                         Ok(json!({"ok": true, "resultado": v}))
                     }
@@ -223,12 +232,13 @@ fn conexion(s: TcpStream, a: &Almacen, log: &LogRec, parar: &AtomicBool) -> std:
             }
             ("PUT", "/api/v1/file") => {
                 let qs = consulta(q);
-                let prep = (|| -> Result<(PathBuf, u64, String, String), String> {
+                let prep = (|| -> Result<(PathBuf, u64, String, String, Option<i64>), String> {
                     let rel = qs.get("path").ok_or("falta path")?; let size: u64 = qs.get("size").and_then(|x| x.parse().ok()).ok_or("falta size")?;
                     let sha = qs.get("sha256").ok_or("falta sha256")?.to_lowercase();
-                    Ok((a.destino_de(&disp, rel)?, size, sha, rel.clone()))
+                    let mtime: Option<i64> = qs.get("mtime").and_then(|x| x.parse().ok()).filter(|m: &i64| *m > 0);
+                    Ok((a.destino_de(&disp, rel, mtime)?, size, sha, rel.clone(), mtime))
                 })();
-                let (f, size, sha, rel) = match prep { Ok(x) => x, Err(e) => { a.evento(&disp, &[("errores", json!(1))]); resp(&mut w, 400, json!({"ok": false, "error": e}), true)?; return Ok(()) } };
+                let (f, size, sha, rel, mtime) = match prep { Ok(x) => x, Err(e) => { a.evento(&disp, &[("errores", json!(1))]); resp(&mut w, 400, json!({"ok": false, "error": e}), true)?; return Ok(()) } };
                 if len as u64 != size { a.evento(&disp, &[("errores", json!(1))]); resp(&mut w, 400, json!({"ok": false, "error": "content-length distinto de size"}), true)?; return Ok(()) }
                 if let Some(p) = f.parent() { std::fs::create_dir_all(p)?; }
                 let mut pn = f.clone().into_os_string(); pn.push(format!(".{}.part", std::process::id())); let parte = PathBuf::from(pn);
@@ -237,7 +247,7 @@ fn conexion(s: TcpStream, a: &Almacen, log: &LogRec, parar: &AtomicBool) -> std:
                     fo.sync_all()?; Ok((rest, crate::hashing::hex(&h.finalize()))) })();
                 match r2 {
                     Ok((0, hx)) if hx == sha => match a.colocar(&parte, &f) {
-                        Ok(d) => { a.evento(&disp, &[("enviados", json!(1)), ("estado", json!("recibiendo")), ("ultimo_fichero", json!(rel))]); resp(&mut w, 200, json!({"ok": true, "sha256": sha, "guardado": d.file_name().map(|n| n.to_string_lossy().to_string())}), false)? }
+                        Ok(d) => { if let Some(m) = mtime { let _ = filetime::set_file_mtime(&d, filetime::FileTime::from_unix_time(m, 0)); } a.evento(&disp, &[("enviados", json!(1)), ("estado", json!("recibiendo")), ("ultimo_fichero", json!(rel))]); resp(&mut w, 200, json!({"ok": true, "sha256": sha, "guardado": d.file_name().map(|n| n.to_string_lossy().to_string())}), false)? }
                         Err(e) => { let _ = std::fs::remove_file(&parte); a.evento(&disp, &[("errores", json!(1))]); resp(&mut w, 500, json!({"ok": false, "error": e.to_string()}), true)?; return Ok(()) }
                     },
                     Ok(_) => { let _ = std::fs::remove_file(&parte); a.evento(&disp, &[("errores", json!(1))]); resp(&mut w, 422, json!({"ok": false, "error": "hash o tamaño no coinciden"}), true)?; return Ok(()) }
@@ -259,7 +269,7 @@ mod tests {
     use super::*;
     use std::fs;
     fn lg() -> LogRec { Arc::new(|_, _| {}) }
-    fn cfg(d: &Path, clave: &str, sin: bool) -> ConfigRecibir { ConfigRecibir { destino: d.into(), clave: clave.into(), permitir_sin_clave: sin, puerto: 0, puerto_udp: 0, host: "127.0.0.1".into() } }
+    fn cfg(d: &Path, clave: &str, sin: bool) -> ConfigRecibir { ConfigRecibir { destino: d.into(), clave: clave.into(), permitir_sin_clave: sin, puerto: 0, puerto_udp: 0, host: "127.0.0.1".into(), nombre_fecha: false } }
     fn http(p: u16, m: &str, path: &str, hdr: &[(&str, &str)], body: &[u8]) -> (u16, Value) {
         let mut s = TcpStream::connect(("127.0.0.1", p)).unwrap();
         let mut req = format!("{m} {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n", body.len());
@@ -308,6 +318,33 @@ mod tests {
         assert_eq!(st["dispositivos"]["Pixel 7"]["enviados"], 2);
         r.detener();
     }
+    #[test]
+    fn nombre_por_fecha_conserva_mtime_y_sufija_colisiones() {
+        let d = tempfile::tempdir().unwrap();
+        let mut c = cfg(d.path(), "clavelarga1", false); c.nombre_fecha = true;
+        let r = iniciar(&c, lg()).unwrap();
+        let h = [("X-Token", "clavelarga1"), ("X-Device", "Pixel")];
+        let mt = 1_662_706_288i64; let esp = crate::naming::nombre_por_fecha(mt);
+        let a = b"FOTO A"; let b = b"FOTO B (distinta, mismo segundo)";
+        let put = |dat: &[u8], rel: &str, m: Option<i64>| { let mut q = format!("/api/v1/file?path={rel}&size={}&sha256={}", dat.len(), sha(dat)); if let Some(m) = m { q += &format!("&mtime={m}"); } http(r.puerto, "PUT", &q, &h, dat) };
+        assert_eq!(put(a, "DCIM/Camera/IMG_1.jpg", Some(mt)).0, 200);
+        assert_eq!(put(b, "DCIM/Camera/IMG_2.jpg", Some(mt)).0, 200);
+        let dir = d.path().join("Pixel/DCIM/Camera");
+        assert_eq!(std::fs::read(dir.join(format!("{esp}.jpg"))).unwrap(), a);
+        assert_eq!(std::fs::read(dir.join(format!("{esp}_1.jpg"))).unwrap(), b, "colisión: sufijo, nunca pisa");
+        let m = std::fs::metadata(dir.join(format!("{esp}.jpg"))).unwrap().modified().unwrap();
+        assert_eq!(filetime::FileTime::from_system_time(m).unix_seconds(), mt, "mtime original conservado");
+        // el manifest reconoce lo ya enviado por su nombre nuevo (idempotente) y lo distinto se sube
+        let man = |dat: &[u8], rel: &str| { let body = serde_json::json!({"files": [{"path": rel, "size": dat.len(), "sha256": sha(dat), "mtime": mt}]}).to_string(); http(r.puerto, "POST", "/api/v1/manifest", &h, body.as_bytes()).1["resultado"][0]["accion"].as_str().unwrap().to_string() };
+        assert_eq!(man(a, "DCIM/Camera/IMG_1.jpg"), "igual");
+        assert_eq!(man(b, "DCIM/Camera/IMG_2.jpg"), "igual");
+        assert_eq!(man(b"nueva", "DCIM/Camera/IMG_3.jpg"), "subir");
+        // sin mtime (APK antigua): nombre original
+        assert_eq!(put(b"vieja", "DCIM/Camera/IMG_9.jpg", None).0, 200);
+        assert!(dir.join("IMG_9.jpg").is_file());
+        r.detener();
+    }
+
     #[test]
     fn hash_malo_422_sin_restos_y_rutas_peligrosas_400() {
         let d = tempfile::tempdir().unwrap();

@@ -47,6 +47,12 @@ fn equipo() -> String {
         .unwrap_or_default()
 }
 
+/// AAAAMMDD_HHMMSS en hora local de una marca de tiempo Unix (nombre "por fecha de la foto").
+pub fn nombre_por_fecha(mtime: i64) -> String {
+    use chrono::TimeZone;
+    Local.timestamp_opt(mtime, 0).single().unwrap_or_else(Local::now).format("%Y%m%d_%H%M%S").to_string()
+}
+
 pub fn stem(p: &Path) -> String {
     p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
 }
@@ -115,6 +121,10 @@ pub fn resolver_nombre_dinamico_ruta(
         ("{day}", fmt(&f_mtime, "%d")),
         ("{current_date}", fmt(&f_actual, "%Y_%m_%d")),
         ("{root_folder}", dir),
+        ("{fecha_hora}", fmt(&f_mtime, "%Y%m%d_%H%M%S")),
+        ("{datetime}", fmt(&f_mtime, "%Y%m%d_%H%M%S")),
+        ("{hora_fichero}", fmt(&f_mtime, "%H%M%S")),
+        ("{file_time}", fmt(&f_mtime, "%H%M%S")),
         ("{ruta}", normalizar_ruta(ruta_rel)),
         ("{path}", normalizar_ruta(ruta_rel)),
     ];
@@ -167,6 +177,19 @@ mod tests {
         assert_eq!(r, "viaje/dia1/x");
         let r = resolver_nombre_dinamico_ruta("{ruta}/{nombre_origen}", &f, 1, "", "", "");
         assert_eq!(r, "x");
+    }
+
+    #[test]
+    fn fecha_hora_de_modificacion_como_aaaammdd_hhmmss() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("IMG_9.jpg");
+        std::fs::write(&f, b"x").unwrap();
+        filetime::set_file_mtime(&f, filetime::FileTime::from_unix_time(1_662_706_288, 0)).unwrap();
+        let esperado = nombre_por_fecha(1_662_706_288);
+        assert_eq!(resolver_nombre_dinamico("{fecha_hora}", &f, 1, "", ""), esperado);
+        assert_eq!(esperado.len(), 15);
+        assert_eq!(&esperado[8..9], "_");
+        assert_eq!(resolver_nombre_dinamico("{fecha_hora}_{hora_fichero}", &f, 1, "", ""), format!("{esperado}_{}", &esperado[9..]));
     }
 
     #[test]

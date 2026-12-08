@@ -36,7 +36,8 @@ BORRAR-DUPLICADOS (elimina lo que marcaste; plan = lista de {conservar: [rutas],
   `duplicados ... --json` imprime los grupos en una línea JSON (para interfaces).
 
 RECIBIR (receptor de móviles: el móvil envía bajo demanda; nunca borra; verifica SHA-256)
-  organizador recibir --destino DIR (--clave CLAVE | --sin-clave) [--puerto 8765]
+  organizador recibir --destino DIR (--clave CLAVE | --sin-clave) [--puerto 8765] [--nombre-fecha]
+  --nombre-fecha guarda cada foto como AAAAMMDD_HHMMSS.ext con su fecha de modificación original (si el móvil la envía; en colisión añade _1, _2). En copiar: --patron {fecha_hora}.
   La clave (mín. 8 caracteres) es lo normal. --sin-clave es una decisión consciente: se muestra 'escuchando, sin clave, solo WiFi de casa'. Nunca se escucha sin clave por defecto.
 
 ANDROID (ADB por USB o WiFi; copia SIEMPRE y verifica tamaño y SHA-256; borrar del móvil está APAGADO por defecto)
@@ -176,7 +177,7 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
     };
     let f = |n: &str| a.flags.iter().any(|x| x == n);
     for x in &a.flags {
-        let ok = ["todo", "mover", "hash", "saltar-iguales", "simular", "completo", "vacios", "borrar-sobrantes", "papelera", "contenido", "help", "sin-navegador", "json", "definitivo", "apagar-al-terminar", "sensible", "similares", "sin-verificar-hash", "borrar-tras-verificar", "sin-clave", "confirmar-disco"];
+        let ok = ["todo", "mover", "hash", "saltar-iguales", "simular", "completo", "vacios", "borrar-sobrantes", "papelera", "contenido", "help", "sin-navegador", "json", "definitivo", "apagar-al-terminar", "sensible", "similares", "sin-verificar-hash", "borrar-tras-verificar", "sin-clave", "confirmar-disco", "nombre-fecha"];
         if !ok.contains(&x.as_str()) { err(&format!("Opción desconocida: --{x}\n\n{AYUDA}")); return 2; }
     }
     match a.cmd.as_str() {
@@ -317,6 +318,7 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
             let mut c = ConfigRecibir::nueva(Path::new(d));
             c.clave = ex("clave").unwrap_or_default();
             c.permitir_sin_clave = f("sin-clave");
+            c.nombre_fecha = f("nombre-fecha");
             if !c.clave.is_empty() && c.permitir_sin_clave { err("--clave y --sin-clave son incompatibles"); return 2; }
             if let Some(p) = ex("puerto") { match p.parse::<u16>() { Ok(p) if p > 0 => c.puerto = p, _ => { err("--puerto: número de 1 a 65535"); return 2 } } }
             let lg: LogRec = { let s = sal.clone(); Arc::new(move |m, e| s(m, e)) };

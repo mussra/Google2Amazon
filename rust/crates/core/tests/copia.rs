@@ -342,3 +342,16 @@ fn reanuda_con_checkpoint() {
     assert_eq!(tree(&t.path().join("d1")), vec!["a.jpg", "b.jpg"]);
     assert!(e2.resumen.copiados <= 1);
 }
+
+#[test]
+fn renombrado_por_ruta_conserva_subcarpetas_con_barras_normalizadas() {
+    let (t, cfg) = eng("{ruta}/{nombre_origen}", |_| {});
+    let o = t.path().join("o");
+    w(&o.join("viaje").join("dia1").join("a.jpg"), b"A");
+    w(&o.join("raiz.jpg"), b"R");
+    let (_, lf) = mk_logs();
+    SyncEngine::new(cfg, t.path().join("c.json"), lf, Box::new(|_| {})).iniciar();
+    let mut v = tree(&t.path().join("d1"));
+    v.sort();
+    assert_eq!(v, vec!["raiz.jpg", "viaje/dia1/a.jpg"]);
+}

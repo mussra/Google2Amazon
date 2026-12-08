@@ -51,12 +51,36 @@ pub fn stem(p: &Path) -> String {
     p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
 }
 
+/// Normaliza una ruta relativa para `{ruta}`: `\` a `/`, sin `.`/`..`, sin vacíos ni caracteres inválidos.
+pub fn normalizar_ruta(r: &str) -> String {
+    r.replace('\\', "/")
+        .split('/')
+        .map(|s| s.chars().filter(|c| !matches!(c, '*' | '?' | ':' | '"' | '<' | '>' | '|')).collect::<String>())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s != "." && s != "..")
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 pub fn resolver_nombre_dinamico(
     patron: &str,
     archivo: &Path,
     secuencial: usize,
     regex_busca: &str,
     regex_reemplaza: &str,
+) -> String {
+    resolver_nombre_dinamico_ruta(patron, archivo, secuencial, regex_busca, regex_reemplaza, "")
+}
+
+/// Igual que `resolver_nombre_dinamico`, con `{ruta}` = carpeta del fichero relativa al origen
+/// (sin el nombre), con `/` como separador. Vacía si el fichero está en la raíz del origen.
+pub fn resolver_nombre_dinamico_ruta(
+    patron: &str,
+    archivo: &Path,
+    secuencial: usize,
+    regex_busca: &str,
+    regex_reemplaza: &str,
+    ruta_rel: &str,
 ) -> String {
     let f_mtime: DateTime<Local> = std::fs::metadata(archivo)
         .and_then(|m| m.modified())
@@ -91,12 +115,24 @@ pub fn resolver_nombre_dinamico(
         ("{day}", fmt(&f_mtime, "%d")),
         ("{current_date}", fmt(&f_actual, "%Y_%m_%d")),
         ("{root_folder}", dir),
+        ("{ruta}", normalizar_ruta(ruta_rel)),
+        ("{path}", normalizar_ruta(ruta_rel)),
     ];
     let mut r = patron.to_string();
     for (t, v) in tokens {
         r = r.replace(t, &v);
     }
-    r.chars().filter(|c| !matches!(c, '\\' | '*' | '?' | ':' | '"' | '<' | '>' | '|')).collect::<String>().trim().to_string()
+    let r: String = r.chars().filter(|c| !matches!(c, '\\' | '*' | '?' | ':' | '"' | '<' | '>' | '|')).collect();
+    // {ruta} vacía puede dejar "//" o "/" inicial: se colapsan.
+    let mut limpio = String::new();
+    for (i, parte) in r.split('/').enumerate() {
+        if parte.is_empty() && i > 0 && limpio.is_empty() { continue; }
+        if parte.is_empty() { continue; }
+        if !limpio.is_empty() { limpio.push('/'); }
+        limpio.push_str(parte);
+    }
+    if r.ends_with('/') && !limpio.is_empty() { limpio.push('/'); }
+    limpio.trim().to_string()
 }
 
 #[cfg(test)]
@@ -119,6 +155,18 @@ mod tests {
         assert_eq!(r, "0012-foto dos");
         let r = resolver_nombre_dinamico("{año}/{mes}/{dia}", &f, 1, "", "");
         assert_eq!(r.split('/').count(), 3);
+    }
+
+    #[test]
+    fn ruta_relativa_normalizada() {
+        assert_eq!(normalizar_ruta(r"a\b/../c:/./d"), "a/b/c/d");
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("x.jpg");
+        std::fs::write(&f, b"x").unwrap();
+        let r = resolver_nombre_dinamico_ruta("{ruta}/{nombre_origen}", &f, 1, "", "", r"viaje\dia1");
+        assert_eq!(r, "viaje/dia1/x");
+        let r = resolver_nombre_dinamico_ruta("{ruta}/{nombre_origen}", &f, 1, "", "", "");
+        assert_eq!(r, "x");
     }
 
     #[test]

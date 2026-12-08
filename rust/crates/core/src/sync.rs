@@ -4,7 +4,7 @@
 use crate::config::AppConfig;
 use crate::filters::MaskFilter;
 use crate::hashing::sha256_fichero;
-use crate::naming::resolver_nombre_dinamico;
+use crate::naming::resolver_nombre_dinamico_ruta;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -239,6 +239,16 @@ impl SyncEngine {
         }
     }
 
+    /// Carpeta del fichero relativa al origen (para `{ruta}`), con `/`.
+    fn ruta_rel(&self, archivo: &Path) -> String {
+        let base = resolver_ruta(&self.origen);
+        archivo
+            .parent()
+            .and_then(|p| p.strip_prefix(&base).ok())
+            .map(|r| r.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default()
+    }
+
     // ---- secuencial -----------------------------------------------------
     fn prefijo_secuencial(&self, patron_base: &str, origen: &Path) -> String {
         let mut p = patron_base.rsplit('/').next().unwrap_or(patron_base).to_string();
@@ -246,7 +256,7 @@ impl SyncEngine {
         for t in ["{sequential}", "{secuencial}"] {
             p = p.replace(t, marca);
         }
-        let r = resolver_nombre_dinamico(&p, origen, 0, &self.cfg.ren_regex_busca, &self.cfg.ren_regex_reemplaza);
+        let r = resolver_nombre_dinamico_ruta(&p, origen, 0, &self.cfg.ren_regex_busca, &self.cfg.ren_regex_reemplaza, &self.ruta_rel(origen));
         match r.split_once(marca) {
             Some((pre, _)) => pre.to_string(),
             None => r,
@@ -503,7 +513,7 @@ impl SyncEngine {
         let ext = ext_de(archivo);
         let ext_real = archivo.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
         let patron_global = self.cfg.patron_renombrado.clone();
-        let evaluado = resolver_nombre_dinamico(&patron_global, archivo, 1, &self.cfg.ren_regex_busca, &self.cfg.ren_regex_reemplaza);
+        let evaluado = resolver_nombre_dinamico_ruta(&patron_global, archivo, 1, &self.cfg.ren_regex_busca, &self.cfg.ren_regex_reemplaza, &self.ruta_rel(archivo));
         let (mut carpeta, patron_archivo) = if evaluado.contains('/') {
             let partes: Vec<&str> = evaluado.split('/').collect();
             (self.destino.join(partes[..partes.len() - 1].join("/")), patron_global.rsplit('/').next().unwrap().to_string())
@@ -514,7 +524,7 @@ impl SyncEngine {
             std::fs::create_dir_all(&carpeta)?;
         }
         let num = self.siguiente_secuencial(&carpeta, &patron_global, &ext, archivo);
-        let stem_nuevo = resolver_nombre_dinamico(&patron_archivo, archivo, num, &self.cfg.ren_regex_busca, &self.cfg.ren_regex_reemplaza);
+        let stem_nuevo = resolver_nombre_dinamico_ruta(&patron_archivo, archivo, num, &self.cfg.ren_regex_busca, &self.cfg.ren_regex_reemplaza, &self.ruta_rel(archivo));
         let mut ruta_destino = carpeta.join(format!("{stem_nuevo}{ext_real}"));
         let dry = self.cfg.dry_run;
         let mut ya_copiado = ruta_destino.exists() && !dry && Self::identicos(archivo, &ruta_destino, true);

@@ -5,7 +5,7 @@ members = ["crates/core", "crates/cli", "crates/web"]
 
 # ÚNICA fuente de la versión (cabecera de la GUI, `organizador version`). Se sube aquí al publicar un release.
 [workspace.package]
-version = "0.22.0"
+version = "0.23.0"
 
 [profile.release]
 lto = true

@@ -5,7 +5,7 @@ use organizador_core::duplicates::{buscar_duplicados_con_cache, DuplicateOptions
 use organizador_core::hash_cache::HashCache;
 use organizador_core::mirror::{MirrorEngine, ModoBorrado, Opciones};
 use organizador_core::sync::{LogFn, Nivel, SyncEngineMulti};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -33,6 +33,11 @@ BORRAR-DUPLICADOS (elimina lo que marcaste; plan = lista de {conservar: [rutas],
   duplicados ... --similares [--umbral N]   busca imágenes PARECIDAS (pHash, distancia 0-64, por defecto 10), no solo idénticas.
                          Borrar parecidas comprueba el pHash en vez del SHA-256; nunca borra una imagen que ya no se parezca.
   `duplicados ... --json` imprime los grupos en una línea JSON (para interfaces).
+
+ANDROID (ADB por USB o WiFi; copia SIEMPRE y verifica tamaño y SHA-256; borrar del móvil está APAGADO por defecto)
+  organizador android dispositivos | conectar HOST:PUERTO | emparejar HOST:PUERTO CÓDIGO
+  organizador android importar --destino DIR [--serie S] [--raiz /sdcard]... [--hilos 1-8] [--sin-verificar-hash] [--borrar-tras-verificar] [--simular] [--adb RUTA]
+  Vuelca a DIR_android_staging/<serie>; después usa `copiar` desde esa carpeta. Reanuda si se corta.
 
 SINCRONIZAR (omnidireccional: cada carpeta acaba con TODOS los ficheros de todas; NUNCA borra)
   --contenido   no recopia lo que ya existe con otro nombre (mismo contenido)
@@ -139,7 +144,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--informe" => a.informe = Some(val("--informe")?),
             "--apagar-en" => a.apagar_en = Some(val("--apagar-en")?),
             "--sesiones" => a.sesiones = Some(val("--sesiones")?),
-            k @ ("--excluir" | "--mascara-incluir" | "--mascara-excluir" | "--tam-min" | "--tam-max" | "--renombrar-busca" | "--renombrar-reemplaza" | "--campo" | "--umbral") => {
+            k @ ("--excluir" | "--mascara-incluir" | "--mascara-excluir" | "--tam-min" | "--tam-max" | "--renombrar-busca" | "--renombrar-reemplaza" | "--campo" | "--umbral" | "--serie" | "--raiz" | "--hilos" | "--adb" | "--staging") => {
                 let v = val(k)?; a.extra.push((k.trim_start_matches("--").to_string(), v))
             }
             s if s.starts_with("--") => a.flags.push(s.trim_start_matches("--").to_string()),
@@ -165,7 +170,7 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
     };
     let f = |n: &str| a.flags.iter().any(|x| x == n);
     for x in &a.flags {
-        let ok = ["todo", "mover", "hash", "saltar-iguales", "simular", "completo", "vacios", "borrar-sobrantes", "papelera", "contenido", "help", "sin-navegador", "json", "definitivo", "apagar-al-terminar", "sensible", "similares"];
+        let ok = ["todo", "mover", "hash", "saltar-iguales", "simular", "completo", "vacios", "borrar-sobrantes", "papelera", "contenido", "help", "sin-navegador", "json", "definitivo", "apagar-al-terminar", "sensible", "similares", "sin-verificar-hash", "borrar-tras-verificar"];
         if !ok.contains(&x.as_str()) { err(&format!("Opción desconocida: --{x}\n\n{AYUDA}")); return 2; }
     }
     match a.cmd.as_str() {
@@ -298,6 +303,51 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
             let r = sincronizar(&diffs, &o, None, &cancelar, &lg);
             out(&format!("Resumen: {} copiados ({} conflictos con las dos versiones conservadas), {} errores, {} pendientes por cancelación. Nada se ha borrado.", r.copiados, r.conflictos, r.errores, r.pendientes));
             if r.errores > 0 { 1 } else { 0 }
+        }
+        "android" => {
+            use organizador_core::adb::*;
+            let ex = |k: &str| a.extra.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+            let Some(ruta_adb) = ex("adb").or_else(buscar_adb) else { err("No se encontró adb. Pon la carpeta platform-tools junto al programa, define ADB_PATH o usa --adb RUTA."); return 1 };
+            let adb = Adb::real(ruta_adb);
+            let sub = a.pos.first().cloned().unwrap_or_default();
+            match sub.as_str() {
+                "dispositivos" => match adb.dispositivos() {
+                    Ok(d) if d.is_empty() => { out("No hay móviles conectados (activa la depuración USB o conecta por WiFi)."); 0 }
+                    Ok(d) => { for x in d { out(&format!("{} {} [{}]{}", x.serie, x.modelo, x.estado, if x.listo() { "" } else { "  (no listo: acepta la autorización en el móvil)" })); } 0 }
+                    Err(e) => { err(&e); 1 }
+                },
+                "conectar" | "emparejar" => {
+                    let r = if sub == "conectar" { a.pos.get(1).ok_or("android conectar HOST:PUERTO").and_then(|h| adb.conectar(h).map_err(|_| "x")).map_err(|e| e.to_string()) }
+                        else { match (a.pos.get(1), a.pos.get(2)) { (Some(h), Some(c)) => adb.emparejar(h, c), _ => Err("android emparejar HOST:PUERTO CÓDIGO".into()) } };
+                    match r { Ok(m) => { out(&m); 0 } Err(e) => { err(&e); 1 } }
+                }
+                "importar" => {
+                    let serie = match ex("serie") { Some(s) => s, None => match adb.dispositivos() {
+                        Ok(d) => { let l: Vec<_> = d.into_iter().filter(|x| x.listo()).collect(); if l.len() == 1 { l[0].serie.clone() } else { err(&format!("Hay {} móviles listos: indica --serie (usa `android dispositivos`).", l.len())); return 2 } }
+                        Err(e) => { err(&e); return 1 } } };
+                    let Some(dest) = a.destino.first() else { err("android importar necesita --destino CARPETA (el volcado va a una carpeta hermana CARPETA_android_staging)"); return 2 };
+                    let base = match ex("staging").map(PathBuf::from).map(Ok).unwrap_or_else(|| staging_para(Path::new(dest))) { Ok(b) => b, Err(e) => { err(&e); return 2 } };
+                    let staging = carpeta_movil(&base, &serie);
+                    let mut o = OpcionesAdb::default();
+                    let raices: Vec<String> = a.extra.iter().filter(|(k, _)| k == "raiz").map(|(_, v)| v.clone()).collect();
+                    if !raices.is_empty() { o.raices = raices; }
+                    if let Some(h) = ex("hilos") { match h.parse::<usize>() { Ok(h) if (1..=8).contains(&h) => o.hilos = h, _ => { err("--hilos: de 1 a 8"); return 2 } } }
+                    o.verificar_hash = !f("sin-verificar-hash");
+                    o.borrar_tras_verificar = f("borrar-tras-verificar");
+                    o.checkpoint = Some(base.join(format!("checkpoint_{}.json", carpeta_movil(Path::new(""), &serie).display())));
+                    let lg: LogAdb = { let s = sal.clone(); Arc::new(move |m, e| s(m, e)) };
+                    if f("simular") {
+                        match adb.listar(&serie, &o.raices) { Ok(l) => { let mb = l.iter().map(|x| x.tam).sum::<u64>() as f64 / 1_048_576.0; out(&format!("Simulación: {} ficheros ({:.1} MB) se copiarían a {}. No se ha tocado nada.", l.len(), mb, staging.display())); return 0 } Err(e) => { err(&e); return 1 } }
+                    }
+                    if o.borrar_tras_verificar { out("⚠️ Se borrará cada fichero del móvil SOLO tras verificar su copia por SHA-256."); }
+                    if let Some(p) = o.checkpoint.as_ref().and_then(|p| p.parent()) { let _ = std::fs::create_dir_all(p); }
+                    match importar(&adb, &serie, &staging, &o, &cancelar, &lg) {
+                        Ok(r) => { out(&format!("Resumen: {} copiados ({:.1} MB), {} ya copiados antes, {} errores, {} borrados del móvil.{}{} Carpeta: {}", r.copiados, r.bytes as f64 / 1_048_576.0, r.saltados, r.errores, r.borrados, if r.parado_por_fallos { " PARADO por fallos seguidos (vuelve a lanzar para reanudar)." } else { "" }, if r.cancelado { " Cancelado (se puede reanudar)." } else { "" }, staging.display())); if r.errores > 0 { 1 } else { 0 } }
+                        Err(e) => { err(&e); 1 }
+                    }
+                }
+                _ => { err(&format!("android: dispositivos | conectar HOST:PUERTO | emparejar HOST:PUERTO CÓDIGO | importar --destino DIR\n\n{AYUDA}")); 2 }
+            }
         }
         "regex" => {
             use organizador_core::regex_wizard as rw;

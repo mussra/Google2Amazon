@@ -28,3 +28,9 @@ Carta blanca de Ant: decidir sin bloquear. Fuera de ella: merge a main, publicar
 ## Qué está probado y qué falta
 - Probado con tests automáticos, headless (Chrome) y datos desechables en Linux: copia, verificación, duplicados, parecidas, sesiones, regex, omnidireccional, consola, API web.
 - Falta validar en Windows real: apagado del equipo, detección de volúmenes, ventana propia, papelera de Windows, rendimiento de parecidas (O(n²), HEIC no se decodifica).
+
+22. Android (comando `android`): puerto de adb_source.py. Vuelca a CARPETA_android_staging/<serie>, luego se usa `copiar`. Copia siempre y verifica tamaño y SHA-256 (se puede quitar el hash con --sin-verificar-hash, pero borrar-tras-verificar lo fuerza). Borrar del móvil APAGADO por defecto.
+23. Excluidos del móvil: Android/data, Android/obb, .thumbnails, .trash, .trashed-*, .pending-*.
+24. Checkpoint atómico (tmp + rename) cada 25 ficheros y al final; ligado a móvil+carpeta. 10 fallos seguidos paran (móvil desconectado). 3 hilos por defecto (1 a 8).
+25. adb se busca en ADB_PATH, platform-tools junto al exe, o PATH; --adb RUTA lo fuerza. No se incluye adb en el exe (decisión: licencia y tamaño); falta decidir si Rodeo lo publica aparte.
+26. Tests con móvil simulado (sin móvil real). SIN PROBAR con un móvil real ni por WiFi real.

@@ -161,3 +161,44 @@ fn sincronizar_comando_simular_y_real_sin_borrar() {
     assert_eq!(correr(&["sincronizar", a.to_str().unwrap()]).0, 2);
     assert!(correr(&args).1.contains("0 copiados"));
 }
+
+#[cfg(unix)]
+#[test]
+fn android_comando_con_adb_falso() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let tel = d.path().join("tel");
+    std::fs::create_dir_all(tel.join("sdcard/DCIM")).unwrap();
+    std::fs::write(tel.join("sdcard/DCIM/a.jpg"), "FOTO").unwrap();
+    let adb = d.path().join("adb");
+    std::fs::write(&adb, format!(r#"#!/bin/bash
+T={t}
+[ "$1" = "-s" ] && shift 2
+case "$1" in
+ devices) printf 'List of devices attached\nS1\tdevice model:Falso\n';;
+ pull) cp "$T$3" "$4";;
+ shell) case "$2" in
+   find*) cd "$T"; find sdcard -type f | while read f; do echo "$(stat -c '%s|%Y' "$f")|/$f"; done;;
+   sha256sum*) p=$(echo "$2" | sed "s/sha256sum '\(.*\)'/\1/"); sha256sum "$T$p";;
+   rm*) p=$(echo "$2" | sed "s/rm -f '\(.*\)'/\1/"); rm -f "$T$p";;
+ esac;;
+esac
+"#, t = tel.display())).unwrap();
+    std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ad = adb.to_str().unwrap();
+    let dest = d.path().join("Fotos"); std::fs::create_dir_all(&dest).unwrap();
+    let (c, l) = correr(&["android", "dispositivos", "--adb", ad]);
+    assert!(c == 0 && l.contains("S1 Falso [device]"), "{l}");
+    let (c, l) = correr(&["android", "importar", "--destino", dest.to_str().unwrap(), "--adb", ad, "--simular"]);
+    assert!(c == 0 && l.contains("Simulación: 1 ficheros"), "{l}");
+    let (c, l) = correr(&["android", "importar", "--destino", dest.to_str().unwrap(), "--adb", ad]);
+    assert_eq!(c, 0, "{l}");
+    assert!(l.contains("1 copiados") && l.contains("0 borrados"), "{l}");
+    assert_eq!(std::fs::read_to_string(d.path().join("Fotos_android_staging/S1/DCIM/a.jpg")).unwrap(), "FOTO");
+    assert!(tel.join("sdcard/DCIM/a.jpg").exists(), "no se borra por defecto");
+    assert_eq!(correr(&["android", "importar", "--adb", ad]).0, 2);
+    let (c, l) = correr(&["android", "importar", "--destino", dest.to_str().unwrap(), "--adb", ad]);
+    assert!(c == 0 && l.contains("0 copiados") && l.contains("1 ya copiados"), "{l}");
+    let (c, l) = correr(&["android", "importar", "--destino", dest.to_str().unwrap(), "--adb", ad, "--borrar-tras-verificar"]);
+    assert_eq!(c, 0, "{l}");
+}

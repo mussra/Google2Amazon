@@ -61,6 +61,7 @@ impl Almacen {
         d["visto"] = json!(chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
     }
     fn destino_de(&self, disp: &str, rel: &str, mtime: Option<i64>) -> Result<PathBuf, String> {
+        if !self.plantilla.is_empty() { return self.ruta_con_plantilla(disp, rel, mtime, None); } // solo orientativa; el PUT decide al terminar
         let base = self.destino.join(limpiar_dispositivo(disp));
         std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
         let mut f = base.join(ruta_segura(rel)?);
@@ -69,27 +70,29 @@ impl Almacen {
             let ext = f.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
             f.set_file_name(format!("{}{ext}", crate::naming::nombre_por_fecha(m)));
         }
-        if !self.plantilla.is_empty() { f = self.ruta_con_plantilla(&base, rel, mtime, None)?; }
         if f.components().any(|c| matches!(c, Component::ParentDir)) { return Err("ruta fuera de la carpeta del móvil".into()); }
         Ok(f)
     }
     /// Ruta final con plantilla. `exif_de`: fichero ya recibido (.part) del que leer EXIF; sin él, solo nombre y mtime.
-    fn ruta_con_plantilla(&self, base: &Path, rel: &str, mtime: Option<i64>, exif_de: Option<&Path>) -> Result<PathBuf, String> {
+    fn ruta_con_plantilla(&self, disp: &str, rel: &str, mtime: Option<i64>, exif_de: Option<&Path>) -> Result<PathBuf, String> {
         let rel_s = ruta_segura(rel)?;
         let nombre = rel_s.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let ext = rel_s.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
         let stem = rel_s.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let fecha = crate::fechas::mejor_fecha(exif_de.unwrap_or(Path::new("/nonexistent/x")), &nombre, mtime);
+        let base = self.base_de(disp);
         let patron = if crate::naming::usa_fecha(&self.plantilla) && fecha.is_none() && !self.patron_sin_fecha.is_empty() { &self.patron_sin_fecha } else { &self.plantilla };
+        // {dispositivo}: el nombre del móvil, solo si la plantilla lo pide (por defecto con plantilla NO hay carpeta por móvil).
+        let patron = patron.replace("{dispositivo}", &limpiar_dispositivo(disp)).replace("{device}", &limpiar_dispositivo(disp));
         let d = crate::naming::DatosNombre { stem, mtime: mtime.unwrap_or(0), fecha_ref: fecha, dir: rel_s.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), ruta_rel: rel_s.parent().map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default() };
-        let nuevo = crate::naming::expandir(patron, &d, 0, "", "");
+        let nuevo = crate::naming::expandir(&patron, &d, 0, "", "");
         let f = base.join(ruta_segura(&format!("{nuevo}{ext}"))?);
         if f.components().any(|c| matches!(c, Component::ParentDir)) { return Err("ruta fuera de la carpeta del móvil".into()); }
         Ok(f)
     }
     // ---- índice de lo ya recibido (modo plantilla): ruta original -> (tamaño, sha256, ruta final relativa al móvil) ----
-    fn base_de(&self, disp: &str) -> PathBuf { self.destino.join(limpiar_dispositivo(disp)) }
-    fn indice_ruta(&self, disp: &str) -> PathBuf { self.base_de(disp).join(".organizador_recibidos.json") }
+    fn base_de(&self, disp: &str) -> PathBuf { if self.plantilla.is_empty() { self.destino.join(limpiar_dispositivo(disp)) } else { self.destino.clone() } }
+    fn indice_ruta(&self, disp: &str) -> PathBuf { self.destino.join(".organizador_recibidos").join(format!("{}.json", limpiar_dispositivo(disp))) }
     fn con_indice<R>(&self, disp: &str, f: impl FnOnce(&mut BTreeMap<String, Value>, &mut usize) -> R) -> R {
         let mut g = self.indices.lock().unwrap();
         let ent = g.entry(disp.to_string()).or_insert_with(|| { let m: BTreeMap<String, Value> = std::fs::read(self.indice_ruta(disp)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(); (m, 0) });
@@ -101,7 +104,7 @@ impl Almacen {
         let g = self.indices.lock().unwrap();
         if let Some((m, _)) = g.get(disp) {
             let ruta = self.indice_ruta(disp); let tmp = ruta.with_extension("json.tmp");
-            if std::fs::create_dir_all(self.base_de(disp)).is_ok() && std::fs::write(&tmp, serde_json::to_vec(m).unwrap_or_default()).is_ok() { let _ = std::fs::rename(&tmp, &ruta); }
+            if std::fs::create_dir_all(ruta.parent().unwrap_or(&self.destino)).is_ok() && std::fs::write(&tmp, serde_json::to_vec(m).unwrap_or_default()).is_ok() { let _ = std::fs::rename(&tmp, &ruta); }
         }
     }
     /// ¿Esta ruta original ya se recibió igual (tamaño+sha) y el fichero final sigue ahí? -> "ok" | "distinto" | "falta"
@@ -116,7 +119,7 @@ impl Almacen {
     /// idéntico en esa ruta (p. ej. índice perdido) no se duplica. Apunta el original en el índice.
     fn colocar_con_plantilla(&self, disp: &str, parte: &Path, rel: &str, mtime: Option<i64>, size: u64, sha: &str) -> std::io::Result<PathBuf> {
         let base = self.base_de(disp);
-        let f = self.ruta_con_plantilla(&base, rel, mtime, Some(parte)).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+        let f = self.ruta_con_plantilla(disp, rel, mtime, Some(parte)).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
         let ya = Self::candidatos(&f).into_iter().find(|c| c.is_file() && std::fs::metadata(c).map(|m| m.len()).ok() == Some(size) && sha_fichero(c).map(|h| h == sha).unwrap_or(false));
         let dest = match ya { Some(c) => { let _ = std::fs::remove_file(parte); c } None => self.colocar(parte, &f)? };
         let rel_dest = dest.strip_prefix(&base).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default();
@@ -465,6 +468,23 @@ mod tests {
     }
 
     #[test]
+    fn plantilla_sin_carpeta_de_movil_salvo_token_dispositivo() {
+        let d = tempfile::tempdir().unwrap();
+        let mt = 1_662_706_288i64;
+        let h = [("X-Token", "clavelarga1"), ("X-Device", "Pixel 8")];
+        for (plantilla, esperado) in [("{año}_{mes}_{dia}/{fecha}_{nombre_limpio}", "2022_09_09/2022-09-09_a.jpg"), ("{dispositivo}/{año}_{mes}_{dia}/{nombre_limpio}", "Pixel 8/2022_09_09/a.jpg")] {
+            let dd = d.path().join(plantilla.len().to_string()); std::fs::create_dir_all(&dd).unwrap();
+            let mut c = cfg(&dd, "clavelarga1", false); c.plantilla = plantilla.into();
+            let r = iniciar(&c, lg()).unwrap();
+        let put = |dat: &[u8], rel: &str, m: Option<i64>| { let mut q = format!("/api/v1/file?path={rel}&size={}&sha256={}", dat.len(), sha(dat)); if let Some(m) = m { q += &format!("&mtime={m}"); } http(r.puerto, "PUT", &q, &h, dat) };
+            assert_eq!(put(b"x", "DCIM/a.jpg", Some(mt)).0, 200);
+            assert!(dd.join(esperado).is_file(), "{plantilla}: {:?}", std::fs::read_dir(&dd).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>());
+            if !plantilla.contains("{dispositivo}") { assert!(!dd.join("Pixel 8").exists(), "sin carpeta de móvil por defecto"); }
+            r.detener();
+        }
+    }
+
+    #[test]
     fn plantilla_carpeta_y_nombre_por_fecha() {
         let d = tempfile::tempdir().unwrap();
         let mut c = cfg(d.path(), "clavelarga1", false); c.plantilla = "{año}_{mes}_{dia}/{fecha}_{nombre_limpio}".into();
@@ -478,7 +498,7 @@ mod tests {
         assert_eq!(put(b"dos", "DCIM/2004-01-06_DSC9.jpg", Some(mt)).0, 200);
         assert_eq!(put(b"vieja", "DCIM/1980-01-02_old.jpg", Some(mt)).0, 200);
         assert_eq!(put(b"nomtime", "DCIM/IMG_5.jpg", None).0, 200);
-        let p = d.path().join("Pixel");
+        let p = d.path().to_path_buf(); // con plantilla NO hay carpeta por móvil
         assert_eq!(std::fs::read(p.join("2022_09_09/2022-09-09_IMG_1.jpg")).unwrap(), a);
         assert!(p.join("2004_01_06/2004-01-06_DSC9.jpg").is_file(), "un solo prefijo de fecha");
         assert!(p.join("sin_fecha/1980-01-02_old.jpg").is_file(), "fecha dudosa -> sin_fecha");

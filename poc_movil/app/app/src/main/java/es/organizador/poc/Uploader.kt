@@ -71,14 +71,34 @@ class Uploader(
         return leer(c)
     }
 
-    fun ejecutar(raiz: File) {
+    /** Varias carpetas: cada una conserva su estructura bajo `prefijo` (p. ej. DCIM/Camera/...). Un solo "done" al final. */
+    fun ejecutarVarias(carpetas: List<Pair<File, String>>) {
+        for ((dir, pre) in carpetas) {
+            if (cancelado) { log("Cancelado."); return }
+            log("— Carpeta: ${dir.path} —")
+            ejecutar(dir, pre, cerrar = false)
+        }
+        enviarFin()
+    }
+
+    private fun enviarFin() {
+        val c = conn("/api/v1/done", "POST")
+        c.doOutput = true
+        val b = JSONObject().put("enviados", enviados).put("iguales", iguales).put("errores", errores).toString().toByteArray()
+        c.setFixedLengthStreamingMode(b.size)
+        c.outputStream.use { it.write(b) }
+        leer(c)
+        log("Fin: $enviados enviados, $iguales ya estaban, $errores errores.")
+    }
+
+    fun ejecutar(raiz: File, prefijo: String = "", cerrar: Boolean = true) {
         val ficheros = raiz.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") }.toList()
         log("${ficheros.size} ficheros en ${raiz.path}")
         var hechos = 0
         for (lote in ficheros.chunked(100)) {
             if (cancelado) { log("Cancelado."); return }
             val info = lote.map { f ->
-                val rel = f.relativeTo(raiz).invariantSeparatorsPath
+                val rel = (if (prefijo.isEmpty()) "" else prefijo.trimEnd('/') + "/") + f.relativeTo(raiz).invariantSeparatorsPath
                 Triple(f, rel, sha256(f))
             }
             val arr = JSONArray()
@@ -108,12 +128,6 @@ class Uploader(
                 hechos++; progress(hechos, ficheros.size)
             }
         }
-        val c = conn("/api/v1/done", "POST")
-        c.doOutput = true
-        val b = JSONObject().put("enviados", enviados).put("iguales", iguales).put("errores", errores).toString().toByteArray()
-        c.setFixedLengthStreamingMode(b.size)
-        c.outputStream.use { it.write(b) }
-        leer(c)
-        log("Fin: $enviados enviados, $iguales ya estaban, $errores errores.")
+        if (cerrar) enviarFin()
     }
 }

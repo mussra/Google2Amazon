@@ -72,8 +72,80 @@ class MainActivity : Activity() {
 
         // --- Qué copiar ---
         val qc = Ui.tarjeta(c, "Qué copiar")
-        val (fCar, carpeta) = Ui.campo(c, "Carpeta del móvil", p.getString("carpeta", "/sdcard/POC_copia") ?: "/sdcard/POC_copia", mono = true)
-        qc.addView(fCar)
+        val almacen = Environment.getExternalStorageDirectory()
+        val seleccion = Carpetas.leer(p.getString("carpetas", "") ?: "").toMutableList()
+        var alCambiar: () -> Unit = {}
+        val zonaAtajos = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        val zonaMarcadas = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        fun guardarSel() { p.edit().putString("carpetas", Carpetas.serializar(seleccion)).apply() }
+        fun pintar() {
+            zonaAtajos.removeAllViews(); zonaMarcadas.removeAllViews()
+            val marcadas = seleccion.map { try { it.canonicalPath } catch (e: Exception) { it.path } }.toSet()
+            for (a in Carpetas.atajos(almacen)) {
+                val cb = CheckBox(c).apply {
+                    text = a.nombre; setTextColor(Ui.TEXTO); textSize = 15f
+                    isChecked = (try { a.ruta.canonicalPath } catch (e: Exception) { a.ruta.path }) in marcadas
+                    setOnCheckedChangeListener { _, on ->
+                        if (on) { if (seleccion.none { it.path == a.ruta.path }) seleccion.add(a.ruta) } else seleccion.removeAll { it.path == a.ruta.path }
+                        guardarSel(); pintar(); alCambiar()
+                    }
+                }
+                zonaAtajos.addView(cb)
+            }
+            zonaMarcadas.addView(Ui.texto(c, if (seleccion.isEmpty()) "Ninguna carpeta marcada todavía" else "Se copiarán (${seleccion.size}):", 12f, Ui.TEXTO2)
+                .apply { setPadding(0, Ui.dp(c, 10), 0, Ui.dp(c, 4)) })
+            for (d in seleccion.toList()) {
+                val fila = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                fila.addView(Ui.texto(c, d.path.removePrefix(almacen.path + "/"), 13f, Ui.TEXTO).apply { typeface = Typeface.MONOSPACE },
+                    LinearLayout.LayoutParams(0, -2, 1f))
+                fila.addView(Ui.texto(c, "Quitar", 13f, Ui.ACENTO).apply {
+                    setPadding(Ui.dp(c, 12), Ui.dp(c, 10), 0, Ui.dp(c, 10))
+                    setOnClickListener { seleccion.remove(d); guardarSel(); pintar(); alCambiar() }
+                })
+                zonaMarcadas.addView(fila)
+            }
+        }
+        fun explorar(dir: File) {
+            val hijos = Carpetas.subcarpetas(dir)
+            val items = mutableListOf<String>()
+            val sube = dir.path != almacen.path && dir.parentFile != null
+            if (sube) items.add("⬆ Subir")
+            items.add("✔ Marcar esta carpeta")
+            hijos.forEach { items.add("📁 " + it.name) }
+            android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle(dir.path.removePrefix(almacen.path).ifEmpty { "/" }.let { "Almacenamiento$it" })
+                .setItems(items.toTypedArray()) { _, i ->
+                    val j = if (sube) i else i + 1
+                    when {
+                        j == 0 -> explorar(dir.parentFile!!)
+                        j == 1 -> { if (seleccion.none { it.path == dir.path }) seleccion.add(dir); guardarSel(); pintar(); alCambiar() }
+                        else -> explorar(hijos[j - 2])
+                    }
+                }
+                .setNegativeButton("Cerrar", null).show()
+        }
+        qc.addView(Ui.texto(c, "Marca las carpetas del móvil que quieres enviar:", 13f, Ui.TEXTO2).apply { setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 4)) })
+        qc.addView(zonaAtajos)
+        val explorarBtn = Ui.botonSecundario(c, "Explorar otras carpetas…")
+        qc.addView(explorarBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(c, 8) })
+        qc.addView(zonaMarcadas)
+        // Avanzado: ruta a mano (se añade a la lista; si la lista está vacía se usa tal cual al copiar)
+        val (fCar, carpeta) = Ui.campo(c, "Avanzado: ruta a mano", p.getString("carpeta", "") ?: "", mono = true, pista = "/sdcard/POC_copia")
+        val anadir = Ui.botonSecundario(c, "Añadir esta ruta a la lista")
+        val avanzado = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; visibility = android.view.View.GONE }
+        avanzado.addView(fCar); avanzado.addView(anadir, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(c, 8) })
+        qc.addView(Ui.texto(c, "Avanzado: escribir una ruta", 13f, Ui.ACENTO).apply {
+            setPadding(0, Ui.dp(c, 14), 0, Ui.dp(c, 4))
+            setOnClickListener { avanzado.visibility = if (avanzado.visibility == android.view.View.GONE) android.view.View.VISIBLE else android.view.View.GONE }
+        })
+        qc.addView(avanzado)
+        explorarBtn.setOnClickListener { if (permiso()) explorar(almacen) }
+        anadir.setOnClickListener {
+            val d = File(carpeta.text.toString().trim())
+            if (d.path.isEmpty() || !d.isDirectory) escribir("❌ La carpeta no existe: ${d.path}")
+            else { if (seleccion.none { it.path == d.path }) seleccion.add(d); guardarSel(); pintar(); alCambiar(); carpeta.setText("") }
+        }
+        pintar()
         col.addView(qc)
         col.addView(Ui.hueco(c, 16))
 
@@ -85,6 +157,7 @@ class MainActivity : Activity() {
             if (up != null) return
             val falta = when {
                 host.text.isBlank() -> "Falta la dirección del PC"
+                seleccion.isEmpty() && carpeta.text.isBlank() -> "Marca al menos una carpeta"
                 token.text.isNotBlank() && token.text.trim().length < 8 -> "La clave, si la usas, debe tener al menos 8 caracteres"
                 else -> ""
             }
@@ -98,7 +171,8 @@ class MainActivity : Activity() {
             override fun beforeTextChanged(a: CharSequence?, b: Int, c2: Int, d: Int) {}
             override fun onTextChanged(a: CharSequence?, b: Int, c2: Int, d: Int) {}
         }
-        host.addTextChangedListener(vigila); token.addTextChangedListener(vigila)
+        host.addTextChangedListener(vigila); token.addTextChangedListener(vigila); carpeta.addTextChangedListener(vigila)
+        alCambiar = { validar() }
         validar()
         bar = Ui.barra(c).apply { visibility = android.view.View.INVISIBLE }
         col.addView(bar, LinearLayout.LayoutParams(-1, Ui.dp(c, 8)).apply { topMargin = Ui.dp(c, 12) })
@@ -134,7 +208,7 @@ class MainActivity : Activity() {
                 escribir("⚠ Para probar, rellena la dirección del PC (y una clave válida si la usas)."); return@setOnClickListener
             }
             if (!permiso()) return@setOnClickListener
-            val dir = File(carpeta.text.toString().trim(), "_prueba_sistema")
+            val dir = File(carpeta.text.toString().trim().ifEmpty { "/sdcard/POC_copia" }, "_prueba_sistema")
             val base = "http://" + host.text.toString().trim()
             val tk = token.text.toString().trim()
             val nombre = disp.text.toString().trim().ifEmpty { Build.MODEL }
@@ -173,8 +247,9 @@ class MainActivity : Activity() {
             if (!permiso()) return@setOnClickListener
             p.edit().putString("host", host.text.toString()).putString("token", token.text.toString())
                 .putString("disp", disp.text.toString()).putString("carpeta", carpeta.text.toString()).apply()
-            val dir = File(carpeta.text.toString())
-            if (!dir.isDirectory) { escribir("❌ La carpeta no existe: ${dir.path}"); return@setOnClickListener }
+            val destinos: List<File> = if (seleccion.isNotEmpty()) Carpetas.sinSolapes(seleccion) else listOf(File(carpeta.text.toString().trim()))
+            val faltan = destinos.filter { !it.isDirectory }
+            if (faltan.isNotEmpty()) { faltan.forEach { escribir("❌ La carpeta no existe: ${it.path}") }; return@setOnClickListener }
             val u = Uploader("http://" + host.text.toString().trim(), token.text.toString().trim(),
                 disp.text.toString().trim().ifEmpty { Build.MODEL }, { escribir(it) },
                 { a, b -> runOnUiThread { bar.max = b; bar.progress = a; estado.text = "Copiando $a de $b" } })
@@ -183,7 +258,9 @@ class MainActivity : Activity() {
             bar.progress = 0; bar.visibility = android.view.View.VISIBLE
             Thread {
                 try {
-                    if (!u.ping()) escribir("❌ El receptor no responde o la clave no coincide (si el receptor tiene clave, escríbela; si no, déjala vacía).") else u.ejecutar(dir)
+                    if (!u.ping()) escribir("❌ El receptor no responde o la clave no coincide (si el receptor tiene clave, escríbela; si no, déjala vacía).")
+                    else if (seleccion.isNotEmpty()) u.ejecutarVarias(destinos.map { it to Carpetas.prefijo(almacen, it) })
+                    else u.ejecutar(destinos[0])
                 } catch (e: Exception) { escribir("❌ ${e.javaClass.simpleName}: ${e.message}") }
                 runOnUiThread {
                     up = null; boton.text = "Copiar ahora"; validar()

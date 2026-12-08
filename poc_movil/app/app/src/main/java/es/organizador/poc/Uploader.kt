@@ -16,6 +16,10 @@ class Uploader(
 ) {
     @Volatile var cancelado = false
     var enviados = 0; var iguales = 0; var errores = 0
+    /** Fecha de modificación original (segundos Unix) de cada fichero visto, por ruta relativa. El PC la usa para
+     *  conservarla y, si así está configurado, para nombrar el fichero; también debe llegar en verificar(). */
+    private val mtimes = HashMap<String, Long>()
+    private fun mtimeDe(f: File): Long = f.lastModified() / 1000
 
     private fun conn(path: String, method: String): HttpURLConnection {
         val c = URL(base + path).openConnection() as HttpURLConnection
@@ -47,7 +51,7 @@ class Uploader(
 
     private fun subir(f: File, rel: String, sha: String): Boolean {
         val c = conn("/api/v1/file?path=" + URLEncoder.encode(rel, "UTF-8") +
-            "&size=${f.length()}&sha256=$sha", "PUT")
+            "&size=${f.length()}&sha256=$sha" + (mtimes[rel]?.takeIf { it > 0 }?.let { "&mtime=$it" } ?: ""), "PUT")
         c.doOutput = true
         c.setFixedLengthStreamingMode(f.length())
         f.inputStream().use { i -> c.outputStream.use { o ->
@@ -62,7 +66,7 @@ class Uploader(
      *  Cada elemento: (ruta, tamaño, sha256). Devuelve el JSON del receptor. */
     fun verificar(lista: List<Triple<String, Long, String>>, prueba: Boolean): JSONObject {
         val arr = JSONArray()
-        lista.forEach { (rel, size, sha) -> arr.put(JSONObject().put("path", rel).put("size", size).put("sha256", sha)) }
+        lista.forEach { (rel, size, sha) -> arr.put(JSONObject().put("path", rel).put("size", size).put("sha256", sha).also { o -> mtimes[rel]?.takeIf { it > 0 }?.let { o.put("mtime", it) } }) }
         val c = conn("/api/v1/verify", "POST")
         c.doOutput = true
         val b = JSONObject().put("files", arr).put("prueba", prueba).toString().toByteArray()
@@ -102,7 +106,10 @@ class Uploader(
                 Triple(f, rel, sha256(f))
             }
             val arr = JSONArray()
-            info.forEach { (f, rel, sha) -> arr.put(JSONObject().put("path", rel).put("size", f.length()).put("sha256", sha)) }
+            info.forEach { (f, rel, sha) ->
+                mtimes[rel] = mtimeDe(f)
+                arr.put(JSONObject().put("path", rel).put("size", f.length()).put("sha256", sha).also { o -> if (mtimes[rel]!! > 0) o.put("mtime", mtimes[rel]!!) })
+            }
             val c = conn("/api/v1/manifest", "POST")
             c.doOutput = true
             val body = JSONObject().put("files", arr).toString().toByteArray()

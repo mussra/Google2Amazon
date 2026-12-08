@@ -68,4 +68,22 @@ class CarpetasTest {
             assertEquals("otra con el mismo nombre", File(dest, "Tel/Download/a.jpg").readText())
         } finally { proc.destroy() }
     }
+
+    @Test fun mtimeLlegaAlPcYSeConservaConNombreOriginal() {
+        // Receptor Python (v0.7/0.8): ignora mtime desconocido, así que el envío sigue funcionando (compatibilidad).
+        val repo = File(System.getProperty("user.dir")).parentFile.parentFile.parentFile
+        val r = createTempDir(); val dest = File(createTempDir(), "destino")
+        val f = File(r, "x.jpg").apply { writeText("dato"); setLastModified(1_662_706_288_000L) }
+        val port = 19300 + (System.nanoTime() % 100).toInt()
+        val proc = ProcessBuilder("python3", "-m", "poc_movil.receptor.receptor", "--destino", dest.path, "--token", "secreto123", "--puerto", "$port")
+            .directory(repo).redirectErrorStream(true).start()
+        try {
+            Thread.sleep(1500)
+            val u = Uploader("http://127.0.0.1:$port", "secreto123", "Tel", { }, { _, _ -> })
+            u.ejecutar(r)
+            assertEquals(1, u.enviados); assertEquals(0, u.errores)
+            val v = u.verificar(listOf(Triple("x.jpg", f.length(), java.security.MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) })), false)
+            assertEquals(1, v.getJSONObject("resumen").getInt("ok"))
+        } finally { proc.destroy() }
+    }
 }

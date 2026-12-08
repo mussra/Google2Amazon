@@ -37,7 +37,7 @@ BORRAR-DUPLICADOS (elimina lo que marcaste; plan = lista de {conservar: [rutas],
 
 RECIBIR (receptor de móviles: el móvil envía bajo demanda; nunca borra; verifica SHA-256)
   organizador recibir --destino DIR (--clave CLAVE | --sin-clave) [--puerto 8765] [--nombre-fecha]
-  --plantilla P usa una plantilla de carpeta y nombre como en copiar (ej. {año}_{mes}_{dia}/{fecha}_{nombre_limpio}); fecha = la del nombre o la de modificación que manda el móvil, dudosa -> --patron-sin-fecha. Sin {secuencial}.
+  --plantilla P usa una plantilla de carpeta y nombre como en copiar (ej. {año}_{mes}_{dia}/{fecha}_{nombre_limpio}); fecha = EXIF de la foto ya recibida, luego la del nombre, luego la modificación que manda el móvil; dudosa -> --patron-sin-fecha. Sin {secuencial}.
   --nombre-fecha guarda cada foto como AAAAMMDD_HHMMSS.ext con su fecha de modificación original (si el móvil la envía; en colisión añade _1, _2). En copiar: --patron {fecha_hora}.
   La clave (mín. 8 caracteres) es lo normal. --sin-clave es una decisión consciente: se muestra 'escuchando, sin clave, solo WiFi de casa'. Nunca se escucha sin clave por defecto.
 

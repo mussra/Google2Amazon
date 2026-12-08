@@ -44,12 +44,12 @@ fn sha_fichero(p: &Path) -> std::io::Result<String> {
     Ok(crate::hashing::hex(&h.finalize()))
 }
 
-pub struct Almacen { pub destino: PathBuf, pub nombre_fecha: bool, pub plantilla: String, pub patron_sin_fecha: String, clave: String, estado: Mutex<BTreeMap<String, Value>>, colocar_lock: Mutex<()> }
+pub struct Almacen { pub destino: PathBuf, pub nombre_fecha: bool, pub plantilla: String, pub patron_sin_fecha: String, indices: Mutex<std::collections::HashMap<String, (BTreeMap<String, Value>, usize)>>, clave: String, estado: Mutex<BTreeMap<String, Value>>, colocar_lock: Mutex<()> }
 
 impl Almacen {
     pub fn nuevo(destino: &Path, clave: &str) -> std::io::Result<Self> {
         std::fs::create_dir_all(destino)?;
-        Ok(Self { destino: std::fs::canonicalize(destino)?, nombre_fecha: false, plantilla: String::new(), patron_sin_fecha: "sin_fecha/{nombre_origen}".into(), clave: clave.into(), estado: Mutex::new(BTreeMap::new()), colocar_lock: Mutex::new(()) })
+        Ok(Self { destino: std::fs::canonicalize(destino)?, nombre_fecha: false, plantilla: String::new(), patron_sin_fecha: "sin_fecha/{nombre_origen}".into(), indices: Mutex::new(std::collections::HashMap::new()), clave: clave.into(), estado: Mutex::new(BTreeMap::new()), colocar_lock: Mutex::new(()) })
     }
     pub fn estado(&self) -> Value { json!(*self.estado.lock().unwrap()) }
     fn evento(&self, disp: &str, campos: &[(&str, Value)]) {
@@ -69,21 +69,60 @@ impl Almacen {
             let ext = f.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
             f.set_file_name(format!("{}{ext}", crate::naming::nombre_por_fecha(m)));
         }
-        if !self.plantilla.is_empty() {
-            // Plantilla de carpeta/nombre (como Copiar). Solo con lo que se sabe ANTES de subir: nombre, fecha del nombre y mtime
-            // (sin EXIF, para que la decisión de "ya está" y la verificación den siempre la misma ruta).
-            let rel_s = ruta_segura(rel)?;
-            let nombre = rel_s.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let ext = rel_s.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-            let stem = rel_s.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let fecha = crate::fechas::mejor_fecha(Path::new("/nonexistent/x"), &nombre, mtime);
-            let patron = if crate::naming::usa_fecha(&self.plantilla) && fecha.is_none() && !self.patron_sin_fecha.is_empty() { &self.patron_sin_fecha } else { &self.plantilla };
-            let d = crate::naming::DatosNombre { stem, mtime: mtime.unwrap_or(0), fecha_ref: fecha, dir: rel_s.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), ruta_rel: rel_s.parent().map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default() };
-            let nuevo = crate::naming::expandir(patron, &d, 0, "", "");
-            f = base.join(ruta_segura(&format!("{nuevo}{ext}"))?);
-        }
+        if !self.plantilla.is_empty() { f = self.ruta_con_plantilla(&base, rel, mtime, None)?; }
         if f.components().any(|c| matches!(c, Component::ParentDir)) { return Err("ruta fuera de la carpeta del móvil".into()); }
         Ok(f)
+    }
+    /// Ruta final con plantilla. `exif_de`: fichero ya recibido (.part) del que leer EXIF; sin él, solo nombre y mtime.
+    fn ruta_con_plantilla(&self, base: &Path, rel: &str, mtime: Option<i64>, exif_de: Option<&Path>) -> Result<PathBuf, String> {
+        let rel_s = ruta_segura(rel)?;
+        let nombre = rel_s.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let ext = rel_s.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+        let stem = rel_s.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let fecha = crate::fechas::mejor_fecha(exif_de.unwrap_or(Path::new("/nonexistent/x")), &nombre, mtime);
+        let patron = if crate::naming::usa_fecha(&self.plantilla) && fecha.is_none() && !self.patron_sin_fecha.is_empty() { &self.patron_sin_fecha } else { &self.plantilla };
+        let d = crate::naming::DatosNombre { stem, mtime: mtime.unwrap_or(0), fecha_ref: fecha, dir: rel_s.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), ruta_rel: rel_s.parent().map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default() };
+        let nuevo = crate::naming::expandir(patron, &d, 0, "", "");
+        let f = base.join(ruta_segura(&format!("{nuevo}{ext}"))?);
+        if f.components().any(|c| matches!(c, Component::ParentDir)) { return Err("ruta fuera de la carpeta del móvil".into()); }
+        Ok(f)
+    }
+    // ---- índice de lo ya recibido (modo plantilla): ruta original -> (tamaño, sha256, ruta final relativa al móvil) ----
+    fn base_de(&self, disp: &str) -> PathBuf { self.destino.join(limpiar_dispositivo(disp)) }
+    fn indice_ruta(&self, disp: &str) -> PathBuf { self.base_de(disp).join(".organizador_recibidos.json") }
+    fn con_indice<R>(&self, disp: &str, f: impl FnOnce(&mut BTreeMap<String, Value>, &mut usize) -> R) -> R {
+        let mut g = self.indices.lock().unwrap();
+        let ent = g.entry(disp.to_string()).or_insert_with(|| { let m: BTreeMap<String, Value> = std::fs::read(self.indice_ruta(disp)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(); (m, 0) });
+        let r = f(&mut ent.0, &mut ent.1);
+        r
+    }
+    pub fn guardar_todos(&self) { let ks: Vec<String> = self.indices.lock().unwrap().keys().cloned().collect(); for k in ks { self.guardar_indice(&k); } }
+    fn guardar_indice(&self, disp: &str) {
+        let g = self.indices.lock().unwrap();
+        if let Some((m, _)) = g.get(disp) {
+            let ruta = self.indice_ruta(disp); let tmp = ruta.with_extension("json.tmp");
+            if std::fs::create_dir_all(self.base_de(disp)).is_ok() && std::fs::write(&tmp, serde_json::to_vec(m).unwrap_or_default()).is_ok() { let _ = std::fs::rename(&tmp, &ruta); }
+        }
+    }
+    /// ¿Esta ruta original ya se recibió igual (tamaño+sha) y el fichero final sigue ahí? -> "ok" | "distinto" | "falta"
+    fn estado_indice(&self, disp: &str, rel: &str, size: u64, sha: &str) -> &'static str {
+        let ent = self.con_indice(disp, |m, _| m.get(rel).cloned());
+        let Some(e) = ent else { return "falta" };
+        let dest = self.base_de(disp).join(e["dest"].as_str().unwrap_or(""));
+        if !dest.is_file() { return "falta" }
+        if e["size"].as_u64() == Some(size) && e["sha256"].as_str() == Some(sha) && std::fs::metadata(&dest).map(|m| m.len()).ok() == Some(size) { "ok" } else { "distinto" }
+    }
+    /// Modo plantilla: con el fichero ya recibido (.part) se lee el EXIF, se decide carpeta/nombre y se coloca. Si ya hay uno
+    /// idéntico en esa ruta (p. ej. índice perdido) no se duplica. Apunta el original en el índice.
+    fn colocar_con_plantilla(&self, disp: &str, parte: &Path, rel: &str, mtime: Option<i64>, size: u64, sha: &str) -> std::io::Result<PathBuf> {
+        let base = self.base_de(disp);
+        let f = self.ruta_con_plantilla(&base, rel, mtime, Some(parte)).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+        let ya = Self::candidatos(&f).into_iter().find(|c| c.is_file() && std::fs::metadata(c).map(|m| m.len()).ok() == Some(size) && sha_fichero(c).map(|h| h == sha).unwrap_or(false));
+        let dest = match ya { Some(c) => { let _ = std::fs::remove_file(parte); c } None => self.colocar(parte, &f)? };
+        let rel_dest = dest.strip_prefix(&base).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+        let flush = self.con_indice(disp, |m, n| { m.insert(rel.to_string(), json!({"size": size, "sha256": sha, "dest": rel_dest})); *n += 1; if *n >= 25 { *n = 0; true } else { false } });
+        if flush { self.guardar_indice(disp); }
+        Ok(dest)
     }
     fn candidatos(f: &Path) -> Vec<PathBuf> {
         let mut v = vec![f.to_path_buf()];
@@ -92,6 +131,7 @@ impl Almacen {
         v
     }
     pub fn decidir(&self, disp: &str, rel: &str, size: u64, sha: &str, mtime: Option<i64>) -> Result<&'static str, String> {
+        if !self.plantilla.is_empty() { return Ok(if self.estado_indice(disp, rel, size, sha) == "ok" { "igual" } else { "subir" }); }
         let f = self.destino_de(disp, rel, mtime)?;
         for c in Self::candidatos(&f) { if c.is_file() && std::fs::metadata(&c).map(|m| m.len()).unwrap_or(u64::MAX) == size && sha_fichero(&c).map(|h| h == sha).unwrap_or(false) { return Ok("igual") } }
         Ok("subir")
@@ -100,6 +140,12 @@ impl Almacen {
         let (mut ok, mut falta, mut dist) = (0, 0, 0); let mut res = vec![];
         for e in esperados {
             let rel = e["path"].as_str().ok_or("falta path")?; let size = e["size"].as_u64().ok_or("falta size")?; let sha = e["sha256"].as_str().ok_or("falta sha256")?.to_lowercase();
+            if !self.plantilla.is_empty() {
+                let est = self.estado_indice(disp, rel, size, &sha);
+                match est { "ok" => ok += 1, "falta" => falta += 1, _ => dist += 1 }
+                res.push(json!({"path": rel, "estado": est, "sha256": if est == "ok" { sha.clone() } else { String::new() }}));
+                continue;
+            }
             let f = self.destino_de(disp, rel, e["mtime"].as_i64())?;
             let (mut estado, mut visto) = ("falta", String::new());
             for c in Self::candidatos(&f) {
@@ -147,7 +193,7 @@ impl ConfigRecibir {
 pub struct Receptor { pub puerto: u16, pub puerto_udp: Option<u16>, pub modo: &'static str, pub almacen: Arc<Almacen>, parar: Arc<AtomicBool>, hilos: Vec<std::thread::JoinHandle<()>> }
 impl Receptor {
     pub fn sin_clave(&self) -> bool { self.modo == MODO_SIN_CLAVE }
-    pub fn detener(mut self) { self.parar.store(true, Ordering::SeqCst); let _ = TcpStream::connect(("127.0.0.1", self.puerto)); for h in self.hilos.drain(..) { let _ = h.join(); } }
+    pub fn detener(mut self) { self.parar.store(true, Ordering::SeqCst); self.almacen.guardar_todos(); let _ = TcpStream::connect(("127.0.0.1", self.puerto)); for h in self.hilos.drain(..) { let _ = h.join(); } }
 }
 
 pub fn iniciar(c: &ConfigRecibir, log: LogRec) -> Result<Receptor, String> {
@@ -238,9 +284,11 @@ fn conexion(s: TcpStream, a: &Almacen, log: &LogRec, parar: &AtomicBool) -> std:
                         let fs = j["files"].as_array().ok_or("falta files")?; let mut v = vec![];
                         for f in fs { let rel = f["path"].as_str().ok_or("falta path")?; let ac = a.decidir(&disp, rel, f["size"].as_u64().ok_or("falta size")?, f["sha256"].as_str().ok_or("falta sha256")?, f["mtime"].as_i64())?; if ac == "igual" { a.evento(&disp, &[("iguales", json!(1))]); } v.push(json!({"path": rel, "accion": ac})); }
                         a.evento(&disp, &[("estado", json!("comparando")), ("ultimo_manifest", json!(fs.len()))]);
+                        if !a.plantilla.is_empty() { a.guardar_indice(&disp); }
                         Ok(json!({"ok": true, "resultado": v}))
                     }
                     "/api/v1/verify" => {
+                        if !a.plantilla.is_empty() { a.guardar_indice(&disp); }
                         let r = a.verificar(&disp, j["files"].as_array().ok_or("falta files")?)?;
                         if j["prueba"].as_bool().unwrap_or(false) { let rs = &r["resumen"]; log(&format!("[PRUEBA {disp}] {}/{} ficheros validados en el PC", rs["ok"], rs["total"]), false); }
                         let mut o = r; o["ok"] = json!(true); Ok(o)
@@ -259,13 +307,20 @@ fn conexion(s: TcpStream, a: &Almacen, log: &LogRec, parar: &AtomicBool) -> std:
                 })();
                 let (f, size, sha, rel, mtime) = match prep { Ok(x) => x, Err(e) => { a.evento(&disp, &[("errores", json!(1))]); resp(&mut w, 400, json!({"ok": false, "error": e}), true)?; return Ok(()) } };
                 if len as u64 != size { a.evento(&disp, &[("errores", json!(1))]); resp(&mut w, 400, json!({"ok": false, "error": "content-length distinto de size"}), true)?; return Ok(()) }
-                if let Some(p) = f.parent() { std::fs::create_dir_all(p)?; }
-                let mut pn = f.clone().into_os_string(); pn.push(format!(".{}.part", std::process::id())); let parte = PathBuf::from(pn);
+                let plantilla = !a.plantilla.is_empty();
+                let parte = if plantilla {
+                    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                    let dir = a.base_de(&disp).join(".recibiendo"); std::fs::create_dir_all(&dir)?;
+                    dir.join(format!("{}_{}.part", std::process::id(), N.fetch_add(1, Ordering::Relaxed)))
+                } else {
+                    if let Some(p) = f.parent() { std::fs::create_dir_all(p)?; }
+                    let mut pn = f.clone().into_os_string(); pn.push(format!(".{}.part", std::process::id())); PathBuf::from(pn)
+                };
                 let r2: std::io::Result<(u64, String)> = (|| { let mut fo = std::fs::File::create(&parte)?; let mut h = Sha256::new(); let mut rest = size; let mut b = vec![0u8; 1 << 20];
                     while rest > 0 { let n = r.read(&mut b[..(rest.min(1 << 20)) as usize])?; if n == 0 { break } fo.write_all(&b[..n])?; h.update(&b[..n]); rest -= n as u64; }
                     fo.sync_all()?; Ok((rest, crate::hashing::hex(&h.finalize()))) })();
                 match r2 {
-                    Ok((0, hx)) if hx == sha => match a.colocar(&parte, &f) {
+                    Ok((0, hx)) if hx == sha => match (if plantilla { a.colocar_con_plantilla(&disp, &parte, &rel, mtime, size, &sha) } else { a.colocar(&parte, &f) }) {
                         Ok(d) => { if let Some(m) = mtime { let _ = filetime::set_file_mtime(&d, filetime::FileTime::from_unix_time(m, 0)); } a.evento(&disp, &[("enviados", json!(1)), ("estado", json!("recibiendo")), ("ultimo_fichero", json!(rel))]); resp(&mut w, 200, json!({"ok": true, "sha256": sha, "guardado": d.file_name().map(|n| n.to_string_lossy().to_string())}), false)? }
                         Err(e) => { let _ = std::fs::remove_file(&parte); a.evento(&disp, &[("errores", json!(1))]); resp(&mut w, 500, json!({"ok": false, "error": e.to_string()}), true)?; return Ok(()) }
                     },
@@ -429,6 +484,16 @@ mod tests {
         assert!(p.join("sin_fecha/1980-01-02_old.jpg").is_file(), "fecha dudosa -> sin_fecha");
         assert!(p.join("sin_fecha/IMG_5.jpg").is_file(), "sin mtime ni fecha en el nombre -> sin_fecha");
         assert_eq!(man(a, "DCIM/IMG_1.jpg"), "igual", "idempotente");
+        // EXIF (solo se lee con la foto ya recibida): manda sobre el mtime; "ya está" por el índice, no por la ruta final
+        let jpg = crate::fechas::pruebas::jpeg_con_exif("2015:06:07 10:00:00");
+        assert_eq!(put(&jpg, "DCIM/IMG_77.jpg", Some(mt)).0, 200);
+        assert_eq!(std::fs::read(p.join("2015_06_07/2015-06-07_IMG_77.jpg")).unwrap(), jpg, "carpeta y nombre por EXIF");
+        assert!(!p.join("2022_09_09/2022-09-09_IMG_77.jpg").exists());
+        assert_eq!(man(&jpg, "DCIM/IMG_77.jpg"), "igual", "idempotente con EXIF");
+        assert_eq!(put(&jpg, "DCIM/IMG_77.jpg", Some(mt)).0, 200);
+        assert_eq!(std::fs::read_dir(p.join("2015_06_07")).unwrap().count(), 1, "no duplica");
+        assert_eq!(man(b"cambiada", "DCIM/IMG_77.jpg"), "subir");
+        assert!(!p.join(".recibiendo").read_dir().map(|mut r| r.next().is_some()).unwrap_or(false), "sin .part sueltos");
         r.detener();
         let mut c2 = cfg(d.path(), "clavelarga1", false); c2.plantilla = "{secuencial}".into();
         assert!(iniciar(&c2, lg()).is_err());

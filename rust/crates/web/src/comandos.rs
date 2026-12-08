@@ -20,6 +20,7 @@ USO
   organizador duplicados DIR [DIR2 ...] [opciones]
   organizador espejo     --origen DIR --destino DIR [--destino DIR2 ...] [opciones]
   organizador borrar-duplicados --plan FICHERO.json [--definitivo] [--simular]
+  organizador discos   (lista los discos conectados: letra, nombre, serie)
   organizador sesion guardar|listar|usar|borrar NOMBRE [--origen DIR ... --destino DIR ...] [--sesiones FICHERO]
   organizador cancelar-apagado
   organizador regex bloques | bloque NOMBRE [VALOR] | combinar y|o|no A [B] | probar PATRON [--campo C] [--sensible] DIR...
@@ -52,6 +53,7 @@ SINCRONIZAR (omnidireccional: cada carpeta acaba con TODOS los ficheros de todas
 SESIONES (guardan carpetas y opciones; el disco se reconoce por su ID de volumen aunque cambie de letra)
   sesion guardar NOMBRE --origen A --destino B [opciones de copiar]   guarda
   sesion usar NOMBRE [--simular]                                       copia con lo guardado
+  sesion usar NOMBRE --confirmar-disco                                 confirma que un disco que cambió de letra es el esperado
   sesion listar | sesion borrar NOMBRE
 
 FILTROS Y RENOMBRADO (en copiar)
@@ -174,7 +176,7 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
     };
     let f = |n: &str| a.flags.iter().any(|x| x == n);
     for x in &a.flags {
-        let ok = ["todo", "mover", "hash", "saltar-iguales", "simular", "completo", "vacios", "borrar-sobrantes", "papelera", "contenido", "help", "sin-navegador", "json", "definitivo", "apagar-al-terminar", "sensible", "similares", "sin-verificar-hash", "borrar-tras-verificar", "sin-clave"];
+        let ok = ["todo", "mover", "hash", "saltar-iguales", "simular", "completo", "vacios", "borrar-sobrantes", "papelera", "contenido", "help", "sin-navegador", "json", "definitivo", "apagar-al-terminar", "sensible", "similares", "sin-verificar-hash", "borrar-tras-verificar", "sin-clave", "confirmar-disco"];
         if !ok.contains(&x.as_str()) { err(&format!("Opción desconocida: --{x}\n\n{AYUDA}")); return 2; }
     }
     match a.cmd.as_str() {
@@ -413,6 +415,12 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
                 _ => { err(&format!("regex necesita: bloques | bloque | combinar | probar\n\n{AYUDA}")); 2 }
             }
         }
+        "discos" => {
+            let v = organizador_core::volumenes::volumenes_conectados();
+            if v.is_empty() { out("No se pudo leer la lista de discos (solo disponible en Windows)."); return 0; }
+            for d in v { out(&format!("{}  {}  serie {}  {}", d.raiz, if d.etiqueta.is_empty() { "(sin nombre)" } else { &d.etiqueta }, d.serie, d.guid)); }
+            0
+        }
         "cancelar-apagado" => match organizador_core::apagado::cancelar() { Ok(()) => { out("Apagado cancelado (si había uno programado)."); 0 } Err(e) => { err(&format!("No se pudo cancelar: {e}")); 1 } },
         "sesion" => {
             use organizador_core::sessions::{DiskRef, GestorSesiones, Session};
@@ -440,10 +448,43 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
                 "usar" => {
                     let Some(s) = g.obtener(&nombre).cloned() else { err(&format!("No existe la sesión «{nombre}».")); return 1; };
                     let mut cargs = vec!["copiar".to_string()];
-                    for o in &s.origenes { cargs.push("--origen".into()); cargs.push(o.resolver()); }
-                    for d in &s.destinos { cargs.push("--destino".into()); cargs.push(d.resolver()); }
+                    // Identidad de disco: la letra guardada puede ser otra. Nunca se usa un disco distinto al guardado
+                    // y, si cambió la letra, se muestra el nombre del disco y se pide confirmación (--confirmar-disco).
+                    use organizador_core::volumenes::Resolucion;
+                    let vols = organizador_core::volumenes::volumenes_conectados();
+                    let (mut bloqueado, mut cambios) = (false, 0);
+                    let mut rutas: Vec<(&str, String)> = vec![];
+                    for (rol, d) in s.origenes.iter().map(|d| ("--origen", d)).chain(s.destinos.iter().map(|d| ("--destino", d))) {
+                        match d.estado_con(&vols) {
+                            Resolucion::Misma(p) => rutas.push((rol, p)),
+                            Resolucion::Reasignada { ruta, antes, ahora, etiqueta } => {
+                                let n = if etiqueta.is_empty() { "(sin nombre)".to_string() } else { format!("«{etiqueta}»") };
+                                out(&format!("💽 Disco {n} (serie {}): ahora está en {ahora} (antes {antes}). Se usará {ruta}", d.volume_id));
+                                cambios += 1;
+                                rutas.push((rol, ruta));
+                            }
+                            Resolucion::Ausente { etiqueta, ocupada_por } => {
+                                let n = if etiqueta.is_empty() { d.path.clone() } else { format!("«{etiqueta}» ({})", d.path) };
+                                match ocupada_por {
+                                    Some(o) => err(&format!("❌ El disco {n} no está conectado y su letra ahora la usa otro disco: {o}. No se copia nada.")),
+                                    None => err(&format!("❌ El disco {n} no está conectado. Conéctalo y repite.")),
+                                }
+                                bloqueado = true;
+                            }
+                            Resolucion::Ambigua { candidatos } => {
+                                err(&format!("❌ Hay varios discos con la identidad de {} ({}): desconecta los duplicados. No se copia nada.", d.path, candidatos.join(", ")));
+                                bloqueado = true;
+                            }
+                        }
+                    }
+                    if bloqueado { return 1; }
+                    if cambios > 0 && !f("confirmar-disco") {
+                        err("⚠️ Comprueba que el nombre del disco es el esperado y repite con --confirmar-disco para continuar. No se ha copiado nada.");
+                        return 3;
+                    }
+                    for (rol, p) in rutas { cargs.push(rol.into()); cargs.push(p); }
                     cargs.extend(s.opciones.iter().cloned());
-                    cargs.extend(a.flags.iter().map(|x| format!("--{x}")));
+                    cargs.extend(a.flags.iter().filter(|x| *x != "confirmar-disco").map(|x| format!("--{x}")));
                     out(&format!("▶ Sesión «{nombre}»: {}", cargs.join(" ")));
                     let c = ejecutar(&cargs, sal.clone(), cancelar);
                     let _ = g.marcar_usada(&nombre);

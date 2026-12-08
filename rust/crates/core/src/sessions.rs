@@ -8,8 +8,12 @@ pub struct DiskRef {
     pub path: String,
     #[serde(default)]
     pub volume_id: String,
+    /// Nombre del disco cuando se guardó (para mostrarlo si luego no está conectado).
     #[serde(default)]
     pub label: String,
+    /// GUID del volumen (Windows); desempata discos con la misma serie.
+    #[serde(default)]
+    pub volume_guid: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -54,7 +58,13 @@ fn volumen_windows(path: &str) -> Option<String> {
 /// si no, el identificador de dispositivo del sistema de ficheros.
 pub fn id_volumen(path: &str) -> String {
     #[cfg(windows)]
-    { if let Some(v) = volumen_windows(path) { return v; } }
+    {
+        if let Some((l, _)) = crate::volumenes::partir_ruta_windows(path) {
+            let raiz = format!("{l}:\\");
+            if let Some(v) = crate::volumenes::volumenes_conectados().into_iter().find(|v| v.raiz.eq_ignore_ascii_case(&raiz) && !v.serie.is_empty()) { return v.serie; }
+        }
+        if let Some(v) = volumen_windows(path) { return v; }
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -75,27 +85,36 @@ pub fn id_volumen(path: &str) -> String {
 
 impl DiskRef {
     pub fn desde_ruta(path: &str) -> Self {
-        let vid = if Path::new(path).exists() { id_volumen(path) } else { String::new() };
-        DiskRef { path: path.to_string(), volume_id: vid, label: String::new() }
-    }
-
-    /// Ruta válida ahora. En Windows, si la unidad ya no está en la misma letra, busca el volumen por su ID.
-    pub fn resolver(&self) -> String {
-        #[cfg(windows)]
-        {
-            if !self.volume_id.is_empty() && self.volume_id != "UNKNOWN" {
-                let p = Path::new(&self.path);
-                let resto: PathBuf = p.components().skip(2).collect();
-                for l in b'A'..=b'Z' {
-                    let d = format!("{}:\\", l as char);
-                    if Path::new(&d).exists() && volumen_windows(&d).as_deref() == Some(self.volume_id.as_str()) {
-                        let c = Path::new(&d).join(&resto);
-                        if c.exists() { return c.to_string_lossy().to_string(); }
-                    }
-                }
+        if !Path::new(path).exists() {
+            return DiskRef { path: path.to_string(), ..Default::default() };
+        }
+        let mut r = DiskRef { path: path.to_string(), volume_id: id_volumen(path), ..Default::default() };
+        if let Some((l, _)) = crate::volumenes::partir_ruta_windows(path) {
+            let raiz = format!("{l}:\\");
+            if let Some(v) = crate::volumenes::volumenes_conectados().into_iter().find(|v| v.raiz.eq_ignore_ascii_case(&raiz)) {
+                r.volume_guid = v.guid;
+                r.label = v.etiqueta;
             }
         }
-        self.path.clone()
+        r
+    }
+
+    /// Estado del disco frente a los volúmenes conectados ahora (ver `volumenes::Resolucion`).
+    pub fn estado(&self) -> crate::volumenes::Resolucion {
+        self.estado_con(&crate::volumenes::volumenes_conectados())
+    }
+    pub fn estado_con(&self, vols: &[crate::volumenes::Volumen]) -> crate::volumenes::Resolucion {
+        crate::volumenes::resolver(&self.path, &self.volume_id, &self.volume_guid, &self.label, vols)
+    }
+
+    /// Ruta a usar ahora. Solo para compatibilidad: si el disco falta o es ambiguo devuelve la guardada;
+    /// quien vaya a escribir debe mirar `estado()` y pedir confirmación si la letra cambió.
+    pub fn resolver(&self) -> String {
+        match self.estado() {
+            crate::volumenes::Resolucion::Misma(p) => p,
+            crate::volumenes::Resolucion::Reasignada { ruta, .. } => ruta,
+            _ => self.path.clone(),
+        }
     }
 }
 
@@ -173,7 +192,7 @@ mod tests {
         assert!(!r.volume_id.is_empty());
         assert_eq!(r.resolver(), r.path);
         // ruta que ya no existe: se devuelve la guardada (el motor dará su error claro)
-        assert_eq!(DiskRef { path: "/no/existe".into(), volume_id: "ZZZ".into(), label: String::new() }.resolver(), "/no/existe");
+        assert_eq!(DiskRef { path: "/no/existe".into(), volume_id: "ZZZ".into(), ..Default::default() }.resolver(), "/no/existe");
     }
     #[test]
     fn campos_antiguos_sin_opciones_se_cargan() {

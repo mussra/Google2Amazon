@@ -232,3 +232,26 @@ fn recibir_exige_clave_o_sin_clave_explicito_y_se_cancela() {
     assert_eq!(h.join().unwrap(), 0);
     assert!(log.lock().unwrap().contains("Receptor detenido"));
 }
+
+#[test]
+fn sesion_con_disco_que_cambio_de_letra_pide_confirmacion_y_nunca_usa_otro_disco() {
+    let d = tempfile::tempdir().unwrap();
+    let o = d.path().join("o");
+    std::fs::create_dir_all(&o).unwrap();
+    std::fs::write(o.join("a.jpg"), "uno").unwrap();
+    let sf = d.path().join("ses.json");
+    std::fs::write(&sf, format!(r#"[{{"name":"bk","origenes":[{{"path":{:?}}}],"destinos":[{{"path":"E:\\Copias","volume_id":"AAAA1111","label":"Backup"}}]}}]"#, o.to_str().unwrap())).unwrap();
+    let s = sf.to_str().unwrap();
+    // El disco ahora es G: -> aviso con el nombre, sin copiar y exit 3
+    std::env::set_var("ORGANIZADOR_VOLUMENES_JSON", r#"[{"DriveLetter":"G:","Label":"Backup","SerialNumber":2863272209,"DeviceID":"g"}]"#);
+    let (c, l) = correr(&["sesion", "usar", "bk", "--sesiones", s]);
+    assert_eq!(c, 3, "{l}");
+    assert!(l.contains("«Backup»") && l.contains("G:\\") && l.contains("--confirmar-disco"), "{l}");
+    assert!(!l.contains("▶"), "no debe lanzar la copia: {l}");
+    // La letra E: la ocupa OTRO disco y el guardado no está: se bloquea, no se copia a E:
+    std::env::set_var("ORGANIZADOR_VOLUMENES_JSON", r#"[{"DriveLetter":"E:","Label":"Pendrive","SerialNumber":1,"DeviceID":"e"}]"#);
+    let (c, l) = correr(&["sesion", "usar", "bk", "--sesiones", s]);
+    assert_eq!(c, 1, "{l}");
+    assert!(l.contains("Pendrive") && l.contains("No se copia nada"), "{l}");
+    std::env::remove_var("ORGANIZADOR_VOLUMENES_JSON");
+}

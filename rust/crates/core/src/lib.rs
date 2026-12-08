@@ -14,6 +14,7 @@ pub mod mirror;
 pub mod papelera;
 pub mod omni;
 pub mod adb;
+pub mod receptor;
 pub mod similares;
 pub mod regex_wizard;
 pub mod sessions;

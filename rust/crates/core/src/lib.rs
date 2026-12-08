@@ -2,6 +2,7 @@
 //! Sin dependencias de interfaz: la UI (Tauri) y la CLI solo llaman a estas funciones
 //! y reciben el progreso por callbacks.
 pub mod dup_rules;
+pub mod fechas;
 pub mod volumenes;
 pub mod duplicates;
 pub mod filters;

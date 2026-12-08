@@ -44,12 +44,12 @@ fn sha_fichero(p: &Path) -> std::io::Result<String> {
     Ok(crate::hashing::hex(&h.finalize()))
 }
 
-pub struct Almacen { pub destino: PathBuf, pub nombre_fecha: bool, clave: String, estado: Mutex<BTreeMap<String, Value>>, colocar_lock: Mutex<()> }
+pub struct Almacen { pub destino: PathBuf, pub nombre_fecha: bool, pub plantilla: String, pub patron_sin_fecha: String, clave: String, estado: Mutex<BTreeMap<String, Value>>, colocar_lock: Mutex<()> }
 
 impl Almacen {
     pub fn nuevo(destino: &Path, clave: &str) -> std::io::Result<Self> {
         std::fs::create_dir_all(destino)?;
-        Ok(Self { destino: std::fs::canonicalize(destino)?, nombre_fecha: false, clave: clave.into(), estado: Mutex::new(BTreeMap::new()), colocar_lock: Mutex::new(()) })
+        Ok(Self { destino: std::fs::canonicalize(destino)?, nombre_fecha: false, plantilla: String::new(), patron_sin_fecha: "sin_fecha/{nombre_origen}".into(), clave: clave.into(), estado: Mutex::new(BTreeMap::new()), colocar_lock: Mutex::new(()) })
     }
     pub fn estado(&self) -> Value { json!(*self.estado.lock().unwrap()) }
     fn evento(&self, disp: &str, campos: &[(&str, Value)]) {
@@ -68,6 +68,19 @@ impl Almacen {
         if let (true, Some(m)) = (self.nombre_fecha, mtime) {
             let ext = f.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
             f.set_file_name(format!("{}{ext}", crate::naming::nombre_por_fecha(m)));
+        }
+        if !self.plantilla.is_empty() {
+            // Plantilla de carpeta/nombre (como Copiar). Solo con lo que se sabe ANTES de subir: nombre, fecha del nombre y mtime
+            // (sin EXIF, para que la decisión de "ya está" y la verificación den siempre la misma ruta).
+            let rel_s = ruta_segura(rel)?;
+            let nombre = rel_s.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let ext = rel_s.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+            let stem = rel_s.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let fecha = crate::fechas::mejor_fecha(Path::new("/nonexistent/x"), &nombre, mtime);
+            let patron = if crate::naming::usa_fecha(&self.plantilla) && fecha.is_none() && !self.patron_sin_fecha.is_empty() { &self.patron_sin_fecha } else { &self.plantilla };
+            let d = crate::naming::DatosNombre { stem, mtime: mtime.unwrap_or(0), fecha_ref: fecha, dir: rel_s.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), ruta_rel: rel_s.parent().map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default() };
+            let nuevo = crate::naming::expandir(patron, &d, 0, "", "");
+            f = base.join(ruta_segura(&format!("{nuevo}{ext}"))?);
         }
         if f.components().any(|c| matches!(c, Component::ParentDir)) { return Err("ruta fuera de la carpeta del móvil".into()); }
         Ok(f)
@@ -123,9 +136,12 @@ pub struct ConfigRecibir {
     pub host: String,
     /// Guardar cada fichero como AAAAMMDD_HHMMSS.ext (fecha de modificación original que manda el móvil). Sin fecha, nombre original.
     pub nombre_fecha: bool,
+    /// Plantilla de carpeta y nombre (vacía = como llega). No admite {secuencial}.
+    pub plantilla: String,
+    pub patron_sin_fecha: String,
 }
 impl ConfigRecibir {
-    pub fn nueva(destino: &Path) -> Self { Self { destino: destino.into(), clave: String::new(), permitir_sin_clave: false, puerto: PUERTO_DEFECTO, puerto_udp: PUERTO_DESCUBRIMIENTO, host: "0.0.0.0".into(), nombre_fecha: false } }
+    pub fn nueva(destino: &Path) -> Self { Self { destino: destino.into(), clave: String::new(), permitir_sin_clave: false, puerto: PUERTO_DEFECTO, puerto_udp: PUERTO_DESCUBRIMIENTO, host: "0.0.0.0".into(), nombre_fecha: false, plantilla: String::new(), patron_sin_fecha: "sin_fecha/{nombre_origen}".into() } }
 }
 
 pub struct Receptor { pub puerto: u16, pub puerto_udp: Option<u16>, pub modo: &'static str, pub almacen: Arc<Almacen>, parar: Arc<AtomicBool>, hilos: Vec<std::thread::JoinHandle<()>> }
@@ -139,6 +155,9 @@ pub fn iniciar(c: &ConfigRecibir, log: LogRec) -> Result<Receptor, String> {
     if !c.clave.is_empty() && c.clave.chars().count() < 8 { return Err("La clave debe tener al menos 8 caracteres.".into()); }
     let mut alm = Almacen::nuevo(&c.destino, &c.clave).map_err(|e| format!("destino: {e}"))?;
     alm.nombre_fecha = c.nombre_fecha;
+    if c.plantilla.contains("{secuencial}") || c.plantilla.contains("{sequential}") { return Err("la plantilla de recibir no admite {secuencial} (no se puede garantizar al reanudar)".into()); }
+    alm.plantilla = c.plantilla.clone();
+    alm.patron_sin_fecha = c.patron_sin_fecha.clone();
     let alm = Arc::new(alm);
     let l = TcpListener::bind((c.host.as_str(), c.puerto)).map_err(|e| format!("no se pudo abrir el puerto {}: {e}", c.puerto))?;
     let puerto = l.local_addr().map_err(|e| e.to_string())?.port();
@@ -269,7 +288,7 @@ mod tests {
     use super::*;
     use std::fs;
     fn lg() -> LogRec { Arc::new(|_, _| {}) }
-    fn cfg(d: &Path, clave: &str, sin: bool) -> ConfigRecibir { ConfigRecibir { destino: d.into(), clave: clave.into(), permitir_sin_clave: sin, puerto: 0, puerto_udp: 0, host: "127.0.0.1".into(), nombre_fecha: false } }
+    fn cfg(d: &Path, clave: &str, sin: bool) -> ConfigRecibir { ConfigRecibir { destino: d.into(), clave: clave.into(), permitir_sin_clave: sin, puerto: 0, puerto_udp: 0, host: "127.0.0.1".into(), nombre_fecha: false, plantilla: String::new(), patron_sin_fecha: "sin_fecha/{nombre_origen}".into() } }
     fn http(p: u16, m: &str, path: &str, hdr: &[(&str, &str)], body: &[u8]) -> (u16, Value) {
         let mut s = TcpStream::connect(("127.0.0.1", p)).unwrap();
         let mut req = format!("{m} {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n", body.len());
@@ -388,5 +407,30 @@ mod tests {
         assert_eq!(limpiar_dispositivo("  Pixel/7 ñ.. "), "Pixel_7 _"); assert_eq!(limpiar_dispositivo("..."), "movil");
         assert!(ruta_segura("a\\b/c.jpg").is_ok() && ruta_segura("").is_err());
         assert_eq!(decodificar("a%20b%2Fc+d"), "a b/c d");
+    }
+
+    #[test]
+    fn plantilla_carpeta_y_nombre_por_fecha() {
+        let d = tempfile::tempdir().unwrap();
+        let mut c = cfg(d.path(), "clavelarga1", false); c.plantilla = "{año}_{mes}_{dia}/{fecha}_{nombre_limpio}".into();
+        let r = iniciar(&c, lg()).unwrap();
+        let h = [("X-Token", "clavelarga1"), ("X-Device", "Pixel")];
+        let mt = 1_662_706_288i64; // 2022-09-09
+        let a = b"FOTO A";
+        let put = |dat: &[u8], rel: &str, m: Option<i64>| { let mut q = format!("/api/v1/file?path={rel}&size={}&sha256={}", dat.len(), sha(dat)); if let Some(m) = m { q += &format!("&mtime={m}"); } http(r.puerto, "PUT", &q, &h, dat) };
+        let man = |dat: &[u8], rel: &str| { let body = serde_json::json!({"files": [{"path": rel, "size": dat.len(), "sha256": sha(dat), "mtime": mt}]}).to_string(); http(r.puerto, "POST", "/api/v1/manifest", &h, body.as_bytes()).1["resultado"][0]["accion"].as_str().unwrap().to_string() };
+        assert_eq!(put(a, "DCIM/IMG_1.jpg", Some(mt)).0, 200);
+        assert_eq!(put(b"dos", "DCIM/2004-01-06_DSC9.jpg", Some(mt)).0, 200);
+        assert_eq!(put(b"vieja", "DCIM/1980-01-02_old.jpg", Some(mt)).0, 200);
+        assert_eq!(put(b"nomtime", "DCIM/IMG_5.jpg", None).0, 200);
+        let p = d.path().join("Pixel");
+        assert_eq!(std::fs::read(p.join("2022_09_09/2022-09-09_IMG_1.jpg")).unwrap(), a);
+        assert!(p.join("2004_01_06/2004-01-06_DSC9.jpg").is_file(), "un solo prefijo de fecha");
+        assert!(p.join("sin_fecha/1980-01-02_old.jpg").is_file(), "fecha dudosa -> sin_fecha");
+        assert!(p.join("sin_fecha/IMG_5.jpg").is_file(), "sin mtime ni fecha en el nombre -> sin_fecha");
+        assert_eq!(man(a, "DCIM/IMG_1.jpg"), "igual", "idempotente");
+        r.detener();
+        let mut c2 = cfg(d.path(), "clavelarga1", false); c2.plantilla = "{secuencial}".into();
+        assert!(iniciar(&c2, lg()).is_err());
     }
 }

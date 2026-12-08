@@ -376,3 +376,22 @@ fn patron_fecha_hora_nombra_por_mtime_y_en_colision_no_pisa() {
     let m = std::fs::metadata(t.path().join("d1").join(format!("{esp}.jpg"))).unwrap().modified().unwrap();
     assert_eq!(FileTime::from_system_time(m).unix_seconds(), 1_662_706_288);
 }
+
+#[test]
+fn directorio_correcto_plantilla_por_fecha_mejor() {
+    let (t, cfg) = montar(&[("IMG_X.jpg", b"A"), ("2004-01-06_DSC1.jpg", b"B"), ("2004-01-06-2004-01-06_DSC2.jpg", b"C"), ("1980-01-02_old.jpg", b"D"), ("20190203_foto.jpg", b"E")], |c, _| {
+        c.patron_renombrado = "{año}_{mes}_{dia}/{fecha}_{nombre_limpio}".into();
+        c.fecha_origen = "mejor".into();
+    });
+    set_file_mtime(t.path().join("o/IMG_X.jpg"), FileTime::from_unix_time(1_588_723_200, 0)).ok(); // 2020-05-06
+    lanzar(&t, &cfg, "c.json");
+    let d = tree(&t.path().join("d1"));
+    assert!(d.contains(&"2004_01_06/2004-01-06_DSC1.jpg".to_string()), "{d:?}");
+    assert!(d.contains(&"2004_01_06/2004-01-06_DSC2.jpg".to_string()), "doble fecha -> una sola: {d:?}");
+    assert!(d.contains(&"2019_02_03/2019-02-03_foto.jpg".to_string()), "{d:?}");
+    assert!(d.contains(&"sin_fecha/1980-01-02_old.jpg".to_string()), "{d:?}");
+    assert!(d.iter().any(|x| x.starts_with("2020_05_0") && x.ends_with("_IMG_X.jpg")), "{d:?}");
+    // idempotente: segunda pasada no duplica
+    lanzar(&t, &cfg, "c.json");
+    assert_eq!(tree(&t.path().join("d1")).len(), 5);
+}

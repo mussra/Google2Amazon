@@ -19,6 +19,10 @@ pub struct AppConfig {
     pub colision: String, // "renombrar" | "omitir"
     pub regex_excluir: String,
     pub patron_renombrado: String,
+    /// "mtime" (como el original Python) o "mejor" (EXIF > fecha del nombre > modificación; las dudosas se descartan).
+    pub fecha_origen: String,
+    /// Plantilla para los ficheros sin fecha fiable cuando fecha_origen = "mejor" y la plantilla usa fechas.
+    pub patron_sin_fecha: String,
     pub ren_regex_busca: String,
     pub ren_regex_reemplaza: String,
     pub filtro_tamano_min: String,
@@ -58,6 +62,8 @@ impl Default for AppConfig {
             colision: "renombrar".into(),
             regex_excluir: r"(?i)\.(tmp|bak|ds_store|thumbs\.db)$".into(),
             patron_renombrado: "{año}/{mes}/{dia}/ARCHIVO_{secuencial}".into(),
+            fecha_origen: "mtime".into(),
+            patron_sin_fecha: "sin_fecha/{nombre_origen}".into(),
             ren_regex_busca: String::new(),
             ren_regex_reemplaza: String::new(),
             filtro_tamano_min: String::new(),

@@ -4,7 +4,7 @@
 use crate::config::AppConfig;
 use crate::filters::MaskFilter;
 use crate::hashing::sha256_fichero;
-use crate::naming::resolver_nombre_dinamico_ruta;
+use crate::naming::{expandir, DatosNombre};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -110,6 +110,7 @@ pub struct SyncEngine {
     pub activo: Arc<AtomicBool>,
     completados: HashSet<String>,
     seq_cache: HashMap<(String, String, String), usize>,
+    fechas: std::sync::Mutex<HashMap<PathBuf, Option<chrono::NaiveDate>>>,
     checkpoint_path: PathBuf,
     on_log: LogFn,
     on_progress: ProgresoFn,
@@ -144,6 +145,7 @@ impl SyncEngine {
             activo: Arc::new(AtomicBool::new(false)),
             completados: HashSet::new(),
             seq_cache: HashMap::new(),
+            fechas: std::sync::Mutex::new(HashMap::new()),
             checkpoint_path,
             on_log,
             on_progress,
@@ -249,6 +251,44 @@ impl SyncEngine {
             .unwrap_or_default()
     }
 
+    fn mtime_de(archivo: &Path) -> i64 {
+        std::fs::metadata(archivo).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or_else(|| chrono::Local::now().timestamp())
+    }
+
+    /// Fecha de referencia del fichero según `fecha_origen`: "mtime" (la del original Python) o "mejor" (EXIF > nombre > mtime, sin dudosas).
+    fn fecha_ref(&self, archivo: &Path) -> Option<chrono::NaiveDate> {
+        if let Some(f) = self.fechas.lock().unwrap().get(archivo) { return *f; }
+        let mt = Self::mtime_de(archivo);
+        let f = if self.cfg.fecha_origen == "mejor" {
+            let nombre = archivo.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            crate::fechas::mejor_fecha(archivo, &nombre, Some(mt))
+        } else {
+            chrono::TimeZone::timestamp_opt(&chrono::Local, mt, 0).single().map(|d| d.date_naive())
+        };
+        self.fechas.lock().unwrap().insert(archivo.to_path_buf(), f);
+        f
+    }
+
+    /// Plantilla que toca para este fichero: la de "sin fecha" si se pidió la mejor fecha, no hay ninguna fiable y la plantilla usa fechas.
+    fn plantilla_para(&self, archivo: &Path) -> String {
+        let p = &self.cfg.patron_renombrado;
+        if self.cfg.fecha_origen == "mejor" && crate::naming::usa_fecha(p) && self.fecha_ref(archivo).is_none() && !self.cfg.patron_sin_fecha.is_empty() {
+            return self.cfg.patron_sin_fecha.clone();
+        }
+        p.clone()
+    }
+
+    fn nombre_de(&self, patron: &str, archivo: &Path, n: usize) -> String {
+        let d = DatosNombre {
+            stem: crate::naming::stem(archivo),
+            mtime: Self::mtime_de(archivo),
+            fecha_ref: self.fecha_ref(archivo),
+            dir: archivo.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+            ruta_rel: self.ruta_rel(archivo),
+        };
+        expandir(patron, &d, n, &self.cfg.ren_regex_busca, &self.cfg.ren_regex_reemplaza)
+    }
+
     // ---- secuencial -----------------------------------------------------
     fn prefijo_secuencial(&self, patron_base: &str, origen: &Path) -> String {
         let mut p = patron_base.rsplit('/').next().unwrap_or(patron_base).to_string();
@@ -256,7 +296,7 @@ impl SyncEngine {
         for t in ["{sequential}", "{secuencial}"] {
             p = p.replace(t, marca);
         }
-        let r = resolver_nombre_dinamico_ruta(&p, origen, 0, &self.cfg.ren_regex_busca, &self.cfg.ren_regex_reemplaza, &self.ruta_rel(origen));
+        let r = self.nombre_de(&p, origen, 0);
         match r.split_once(marca) {
             Some((pre, _)) => pre.to_string(),
             None => r,
@@ -512,8 +552,8 @@ impl SyncEngine {
     fn copiar_uno(&mut self, archivo: &Path, abs: &str, nombre: &str) -> io::Result<()> {
         let ext = ext_de(archivo);
         let ext_real = archivo.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-        let patron_global = self.cfg.patron_renombrado.clone();
-        let evaluado = resolver_nombre_dinamico_ruta(&patron_global, archivo, 1, &self.cfg.ren_regex_busca, &self.cfg.ren_regex_reemplaza, &self.ruta_rel(archivo));
+        let patron_global = self.plantilla_para(archivo);
+        let evaluado = self.nombre_de(&patron_global, archivo, 1);
         let (mut carpeta, patron_archivo) = if evaluado.contains('/') {
             let partes: Vec<&str> = evaluado.split('/').collect();
             (self.destino.join(partes[..partes.len() - 1].join("/")), patron_global.rsplit('/').next().unwrap().to_string())
@@ -524,7 +564,7 @@ impl SyncEngine {
             std::fs::create_dir_all(&carpeta)?;
         }
         let num = self.siguiente_secuencial(&carpeta, &patron_global, &ext, archivo);
-        let stem_nuevo = resolver_nombre_dinamico_ruta(&patron_archivo, archivo, num, &self.cfg.ren_regex_busca, &self.cfg.ren_regex_reemplaza, &self.ruta_rel(archivo));
+        let stem_nuevo = self.nombre_de(&patron_archivo, archivo, num);
         let mut ruta_destino = carpeta.join(format!("{stem_nuevo}{ext_real}"));
         let dry = self.cfg.dry_run;
         let mut ya_copiado = ruta_destino.exists() && !dry && Self::identicos(archivo, &ruta_destino, true);
@@ -596,7 +636,8 @@ impl SyncEngine {
         };
         self.resumen.copiados += 1;
         self.informe.push(crate::informe::EntradaInforme { timestamp: crate::informe::ahora(), accion: if self.cfg.modo_mover { "MOVIDO" } else { "COPIADO" }.into(), origen: abs.to_string(), destino: ruta_destino.to_string_lossy().to_string(), bytes: tamano, ok: true, detalle: if ya_copiado { "ya estaba copiado".into() } else { String::new() } });
-        self.log(&format!("✅ {accion}: {nombre} -> {nombre_destino}"), Nivel::Ok);
+        let rel_destino = ruta_destino.strip_prefix(&self.destino).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| nombre_destino.to_string());
+        self.log(&format!("✅ {accion}: {nombre} -> {rel_destino}"), Nivel::Ok);
         (self.on_progress)(tamano);
         Ok(())
     }

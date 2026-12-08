@@ -37,6 +37,7 @@ BORRAR-DUPLICADOS (elimina lo que marcaste; plan = lista de {conservar: [rutas],
 
 RECIBIR (receptor de móviles: el móvil envía bajo demanda; nunca borra; verifica SHA-256)
   organizador recibir --destino DIR (--clave CLAVE | --sin-clave) [--puerto 8765] [--nombre-fecha]
+  --plantilla P usa una plantilla de carpeta y nombre como en copiar (ej. {año}_{mes}_{dia}/{fecha}_{nombre_limpio}); fecha = la del nombre o la de modificación que manda el móvil, dudosa -> --patron-sin-fecha. Sin {secuencial}.
   --nombre-fecha guarda cada foto como AAAAMMDD_HHMMSS.ext con su fecha de modificación original (si el móvil la envía; en colisión añade _1, _2). En copiar: --patron {fecha_hora}.
   La clave (mín. 8 caracteres) es lo normal. --sin-clave es una decisión consciente: se muestra 'escuchando, sin clave, solo WiFi de casa'. Nunca se escucha sin clave por defecto.
 
@@ -61,6 +62,9 @@ FILTROS Y RENOMBRADO (en copiar)
   --excluir REGEX            no copia los ficheros cuyo NOMBRE coincide (admite lookahead como Python)
   --mascara-incluir MASCARAS   solo estos nombres (ej. *.jpg;*.png)    --mascara-excluir MASCARAS   nunca estos
   --tam-min MB   --tam-max MB        filtra por tamaño
+  --fecha-origen mtime|mejor   fecha que usan {año},{mes},{dia},{fecha},{fecha_fichero}: modificación (Python) o la mejor (EXIF > nombre > modificación; <1990 o futura = dudosa)
+  --patron-sin-fecha PLANTILLA para ficheros sin fecha fiable con --fecha-origen mejor (por defecto sin_fecha/{nombre_origen})
+  Plantilla DirectorioCorrecto:  --patron {año}_{mes}_{dia}/{fecha}_{nombre_limpio} --fecha-origen mejor   ({nombre_limpio} = nombre sin prefijo de fecha previo)
   --renombrar-busca REGEX --renombrar-reemplaza TEXTO   regex sobre el nombre nuevo (grupos \\1 como en Python)
   regex probar ayuda a construir el patrón con vista previa sobre una carpeta.
 
@@ -151,7 +155,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--informe" => a.informe = Some(val("--informe")?),
             "--apagar-en" => a.apagar_en = Some(val("--apagar-en")?),
             "--sesiones" => a.sesiones = Some(val("--sesiones")?),
-            k @ ("--excluir" | "--mascara-incluir" | "--mascara-excluir" | "--tam-min" | "--tam-max" | "--renombrar-busca" | "--renombrar-reemplaza" | "--campo" | "--umbral" | "--serie" | "--raiz" | "--hilos" | "--adb" | "--staging" | "--remoto" | "--clave" | "--puerto") => {
+            k @ ("--excluir" | "--mascara-incluir" | "--mascara-excluir" | "--tam-min" | "--tam-max" | "--renombrar-busca" | "--renombrar-reemplaza" | "--fecha-origen" | "--patron-sin-fecha" | "--plantilla" | "--campo" | "--umbral" | "--serie" | "--raiz" | "--hilos" | "--adb" | "--staging" | "--remoto" | "--clave" | "--puerto") => {
                 let v = val(k)?; a.extra.push((k.trim_start_matches("--").to_string(), v))
             }
             s if s.starts_with("--") => a.flags.push(s.trim_start_matches("--").to_string()),
@@ -205,6 +209,11 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
                 cfg.ren_regex_busca = r;
             }
             if let Some(r) = ex("renombrar-reemplaza") { cfg.ren_regex_reemplaza = r; }
+            if let Some(m) = ex("fecha-origen") {
+                if m != "mtime" && m != "mejor" { err("--fecha-origen: mtime (fecha de modificación) o mejor (EXIF > nombre > modificación)"); return 2; }
+                cfg.fecha_origen = m;
+            }
+            if let Some(m) = ex("patron-sin-fecha") { cfg.patron_sin_fecha = m; }
             if let Some(m) = ex("mascara-incluir") { cfg.mascara_incluir = m; }
             if let Some(m) = ex("mascara-excluir") { cfg.mascara_excluir = m; }
             for (k, dst) in [("tam-min", 0), ("tam-max", 1)] {
@@ -319,6 +328,8 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
             c.clave = ex("clave").unwrap_or_default();
             c.permitir_sin_clave = f("sin-clave");
             c.nombre_fecha = f("nombre-fecha");
+            if let Some(p) = ex("plantilla") { c.plantilla = p; }
+            if let Some(p) = ex("patron-sin-fecha") { c.patron_sin_fecha = p; }
             if !c.clave.is_empty() && c.permitir_sin_clave { err("--clave y --sin-clave son incompatibles"); return 2; }
             if let Some(p) = ex("puerto") { match p.parse::<u16>() { Ok(p) if p > 0 => c.puerto = p, _ => { err("--puerto: número de 1 a 65535"); return 2 } } }
             let lg: LogRec = { let s = sal.clone(); Arc::new(move |m, e| s(m, e)) };

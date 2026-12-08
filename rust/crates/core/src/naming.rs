@@ -78,6 +78,20 @@ pub fn resolver_nombre_dinamico(
     resolver_nombre_dinamico_ruta(patron, archivo, secuencial, regex_busca, regex_reemplaza, "")
 }
 
+/// Datos de un fichero para expandir la plantilla. `fecha_ref` es la fecha que usan {año},{mes},{dia},{fecha},{fecha_fichero}
+/// (la de modificación, o la mejor fecha fiable si se pidió; None = sin fecha fiable).
+pub struct DatosNombre {
+    pub stem: String,
+    pub mtime: i64,
+    pub fecha_ref: Option<chrono::NaiveDate>,
+    pub dir: String,
+    pub ruta_rel: String,
+}
+
+pub const TOKENS_FECHA: [&str; 11] = ["{año}", "{mes}", "{dia}", "{fecha}", "{fecha_fichero}", "{year}", "{month}", "{day}", "{file_date}", "{date}", "{nombre_limpio}"];
+/// ¿La plantilla depende de la fecha de referencia? (si no, no hace falta "sin fecha")
+pub fn usa_fecha(patron: &str) -> bool { TOKENS_FECHA.iter().any(|t| patron.contains(t)) }
+
 /// Igual que `resolver_nombre_dinamico`, con `{ruta}` = carpeta del fichero relativa al origen
 /// (sin el nombre), con `/` como separador. Vacía si el fichero está en la raíz del origen.
 pub fn resolver_nombre_dinamico_ruta(
@@ -88,37 +102,54 @@ pub fn resolver_nombre_dinamico_ruta(
     regex_reemplaza: &str,
     ruta_rel: &str,
 ) -> String {
-    let f_mtime: DateTime<Local> = std::fs::metadata(archivo)
-        .and_then(|m| m.modified())
-        .unwrap_or_else(|_| SystemTime::now())
-        .into();
+    let mtime = std::fs::metadata(archivo).and_then(|m| m.modified()).unwrap_or_else(|_| SystemTime::now());
+    let mtime: DateTime<Local> = mtime.into();
+    let d = DatosNombre {
+        stem: stem(archivo),
+        mtime: mtime.timestamp(),
+        fecha_ref: Some(mtime.date_naive()),
+        dir: archivo.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+        ruta_rel: ruta_rel.to_string(),
+    };
+    expandir(patron, &d, secuencial, regex_busca, regex_reemplaza)
+}
+
+pub fn expandir(patron: &str, d: &DatosNombre, secuencial: usize, regex_busca: &str, regex_reemplaza: &str) -> String {
+    use chrono::TimeZone;
+    let f_mtime: DateTime<Local> = Local.timestamp_opt(d.mtime, 0).single().unwrap_or_else(Local::now);
     let f_actual: DateTime<Local> = Local::now();
-    let mut nombre_base = stem(archivo);
+    let mut nombre_base = d.stem.clone();
     if !regex_busca.is_empty() {
         if let Ok(re) = Regex::new(regex_busca) {
             nombre_base = re.replace_all(&nombre_base, reemplazo_python_a_rust(regex_reemplaza).as_str()).to_string();
         }
     }
+    let limpio = crate::fechas::sin_prefijo_fecha(&nombre_base).unwrap_or(&nombre_base).to_string();
     let seq = format!("{secuencial:04}");
     let fmt = |d: &DateTime<Local>, f: &str| d.format(f).to_string();
-    let dir = archivo.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let dir = d.dir.clone();
+    let ruta_rel = d.ruta_rel.as_str();
+    let fr = |f: &str| d.fecha_ref.map(|x| x.format(f).to_string()).unwrap_or_else(|| "sin_fecha".into());
     let tokens: Vec<(&str, String)> = vec![
         ("{nombre_origen}", nombre_base.clone()),
         ("{secuencial}", seq.clone()),
-        ("{fecha_fichero}", fmt(&f_mtime, "%Y_%m_%d")),
-        ("{año}", fmt(&f_mtime, "%Y")),
-        ("{mes}", fmt(&f_mtime, "%m")),
-        ("{dia}", fmt(&f_mtime, "%d")),
+        ("{fecha_fichero}", fr("%Y_%m_%d")),
+        ("{fecha}", fr("%Y-%m-%d")),
+        ("{date}", fr("%Y-%m-%d")),
+        ("{nombre_limpio}", limpio),
+        ("{año}", fr("%Y")),
+        ("{mes}", fr("%m")),
+        ("{dia}", fr("%d")),
         ("{fecha_actual}", fmt(&f_actual, "%Y_%m_%d")),
         ("{directorio}", dir.clone()),
         ("{usuario}", usuario()),
         ("{equipo}", equipo()),
         ("{source_name}", nombre_base),
         ("{sequential}", seq),
-        ("{file_date}", fmt(&f_mtime, "%Y_%m_%d")),
-        ("{year}", fmt(&f_mtime, "%Y")),
-        ("{month}", fmt(&f_mtime, "%m")),
-        ("{day}", fmt(&f_mtime, "%d")),
+        ("{file_date}", fr("%Y_%m_%d")),
+        ("{year}", fr("%Y")),
+        ("{month}", fr("%m")),
+        ("{day}", fr("%d")),
         ("{current_date}", fmt(&f_actual, "%Y_%m_%d")),
         ("{root_folder}", dir),
         ("{fecha_hora}", fmt(&f_mtime, "%Y%m%d_%H%M%S")),

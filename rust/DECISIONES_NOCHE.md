@@ -34,3 +34,5 @@ Carta blanca de Ant: decidir sin bloquear. Fuera de ella: merge a main, publicar
 24. Checkpoint atómico (tmp + rename) cada 25 ficheros y al final; ligado a móvil+carpeta. 10 fallos seguidos paran (móvil desconectado). 3 hilos por defecto (1 a 8).
 25. adb se busca en ADB_PATH, platform-tools junto al exe, o PATH; --adb RUTA lo fuerza. No se incluye adb en el exe (decisión: licencia y tamaño); falta decidir si Rodeo lo publica aparte.
 26. Tests con móvil simulado (sin móvil real). SIN PROBAR con un móvil real ni por WiFi real.
+27. Exportar PC a móvil (`android exportar --origen DIR --remoto RUTA`): nunca pisa ni borra en el móvil. Ausente se envía, idéntico (tamaño+SHA-256) se salta, distinto se envía como nombre_CONFLICTO_<hash8>.ext. Envío a .part remoto, verificado, y mv. Idempotente.
+28. Los casos de matriz de móviles (dos móviles a un disco, disco a dos móviles, móvil a dos discos, fallo de un móvil, corrupto sin restos, idempotencia) están cubiertos en adb::tests con móvil simulado; no son un port literal de los 14 tests Python, sino su equivalente por comportamiento.

@@ -108,6 +108,9 @@ impl Adb {
         if h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()) { Ok(h.to_lowercase()) } else { Err(format!("sha256sum no disponible o falló en el móvil para {ruta}")) }
     }
     pub fn descargar(&self, serie: &str, remoto: &str, local: &Path) -> Result<(), String> { self.run(Some(serie), &["pull", "-a", remoto, &local.to_string_lossy()], true).map(|_| ()) }
+    pub fn enviar(&self, serie: &str, local: &Path, remoto: &str) -> Result<(), String> { self.run(Some(serie), &["push", "-a", &local.to_string_lossy(), remoto], true).map(|_| ()) }
+    pub fn crear_dir_remoto(&self, serie: &str, d: &str) -> Result<(), String> { self.run(Some(serie), &["shell", &format!("mkdir -p {}", q(d))], true).map(|_| ()) }
+    pub fn mover_remoto(&self, serie: &str, a: &str, b: &str) -> Result<(), String> { self.run(Some(serie), &["shell", &format!("mv {} {}", q(a), q(b))], true).map(|_| ()) }
     pub fn borrar_remoto(&self, serie: &str, ruta: &str) -> Result<(), String> { self.run(Some(serie), &["shell", &format!("rm -f {}", q(ruta))], true).map(|_| ()) }
 }
 
@@ -236,6 +239,52 @@ pub fn importar(adb: &Adb, serie: &str, staging: &Path, o: &OpcionesAdb, cancel:
     Ok(res)
 }
 
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct ResumenEnvio { pub enviados: usize, pub iguales: usize, pub conflictos: usize, pub errores: usize, pub bytes: u64 }
+
+/// Envía una carpeta del PC al móvil (`remoto` = carpeta del móvil). NUNCA pisa ni borra nada del móvil:
+/// ausente se envía; idéntico (tamaño y SHA-256) se salta; distinto se envía como `nombre_CONFLICTO_<hash8>.ext`
+/// (repetir no vuelve a enviarlo). Cada envío va a `.part`, se verifica por tamaño y SHA-256 y se renombra.
+pub fn exportar(adb: &Adb, serie: &str, local: &Path, remoto: &str, o: &OpcionesAdb, cancel: &AtomicBool, log: &LogAdb) -> Result<ResumenEnvio, String> {
+    let remoto = remoto.trim_end_matches('/');
+    if remoto.is_empty() { return Err("Indica una carpeta del móvil (p. ej. /sdcard/Backup)".into()); }
+    let existentes: BTreeMap<String, Remoto> = adb.listar(serie, &[remoto.to_string()])?.into_iter().map(|r| (r.ruta.clone(), r)).collect();
+    let mut res = ResumenEnvio::default();
+    let mut ficheros: Vec<(PathBuf, String)> = walkdir::WalkDir::new(local).into_iter().flatten().filter(|e| e.file_type().is_file())
+        .filter_map(|e| { let rel = e.path().strip_prefix(local).ok()?.to_string_lossy().replace('\\', "/"); Some((e.path().to_path_buf(), rel)) }).collect();
+    ficheros.sort_by(|a, b| a.1.cmp(&b.1));
+    for (abs, rel) in ficheros {
+        if cancel.load(Ordering::Relaxed) { break; }
+        let tam = std::fs::metadata(&abs).map(|m| m.len()).unwrap_or(0);
+        let h = match sha256_fichero(&abs, None) { Ok(Some(h)) => h, _ => { res.errores += 1; log(&format!("❌ no se pudo leer {rel}"), true); continue } };
+        let mut destino = format!("{remoto}/{rel}");
+        let mut conflicto = false;
+        if let Some(ex) = existentes.get(&destino) {
+            let igual = ex.tam == tam && adb.sha256_remoto(serie, &destino).map(|x| x == h).unwrap_or(false);
+            if igual { res.iguales += 1; continue; }
+            let (stem, ext) = match rel.rfind('.') { Some(i) if i > rel.rfind('/').map_or(0, |x| x + 1) => (&rel[..i], &rel[i..]), _ => (rel.as_str(), "") };
+            destino = format!("{remoto}/{stem}_CONFLICTO_{}{ext}", &h[..8]);
+            conflicto = true;
+            if let Some(ex2) = existentes.get(&destino) { if ex2.tam == tam { res.iguales += 1; continue; } }
+        }
+        let parcial = format!("{destino}.part");
+        let dir = destino.rsplit_once('/').map(|x| x.0).unwrap_or(remoto).to_string();
+        let mut ok = false; let mut ultimo = String::new();
+        for intento in 1..=o.reintentos.max(1) {
+            let r = (|| -> Result<(), String> {
+                adb.crear_dir_remoto(serie, &dir)?;
+                adb.enviar(serie, &abs, &parcial)?;
+                if adb.sha256_remoto(serie, &parcial)? != h { let _ = adb.borrar_remoto(serie, &parcial); return Err("El SHA-256 no coincide tras enviar".into()); }
+                adb.mover_remoto(serie, &parcial, &destino)
+            })();
+            match r { Ok(()) => { ok = true; break } Err(e) => { ultimo = e; let _ = adb.borrar_remoto(serie, &parcial); if intento < o.reintentos { std::thread::sleep(std::time::Duration::from_millis(o.espera_ms * intento as u64)); } } }
+        }
+        if ok { res.enviados += 1; res.bytes += tam; if conflicto { res.conflictos += 1; } log(&format!("✅ {rel}{}", if conflicto { " (conflicto: versión nueva conservada aparte)" } else { "" }), false); }
+        else { res.errores += 1; log(&format!("❌ {rel}: {ultimo}"), true); }
+    }
+    Ok(res)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,8 +303,11 @@ mod tests {
                     let mut d = fs::read(rd(a[2]))?; if corromper { d.push(0); }
                     fs::write(a[3], d)?; Ok((0, "".into(), "".into()))
                 }
+                "push" => { let dst = rd(a[3]); if let Some(p) = dst.parent() { if !p.exists() { return Ok((1, "".into(), "no dir".into())); } } let mut d = fs::read(a[2])?; if corromper { d.push(1); } fs::write(dst, d)?; Ok((0, "".into(), "".into())) }
                 "shell" => {
                     let c = a[1];
+                    if let Some(r) = c.strip_prefix("mkdir -p '") { fs::create_dir_all(rd(r.trim_end_matches('\''))).unwrap(); return Ok((0, "".into(), "".into())); }
+                    if let Some(r) = c.strip_prefix("mv '") { let p: Vec<&str> = r.trim_end_matches('\'').split("' '").collect(); fs::rename(rd(p[0]), rd(p[1])).unwrap(); return Ok((0, "".into(), "".into())); }
                     if let Some(r) = c.strip_prefix("find '") {
                         let root = r.split('\'').next().unwrap();
                         let mut s = String::new();
@@ -361,5 +413,83 @@ mod tests {
         let adb = movil(r, Arc::new(AtomicUsize::new(10_000)), false);
         let res = importar(&adb, "S", &d.path().join("st"), &OpcionesAdb { hilos: 1, reintentos: 1, ..op() }, &AtomicBool::new(false), &log()).unwrap();
         assert!(res.parado_por_fallos && res.errores == 10, "{res:?}");
+    }
+
+    fn local_con(d: &Path, fs_: &[(&str, &str)]) -> PathBuf {
+        let l = d.join("L"); for (p, c) in fs_ { let f = l.join(p); fs::create_dir_all(f.parent().unwrap()).unwrap(); fs::write(f, c).unwrap(); } l
+    }
+    #[test]
+    fn exportar_nuevo_igual_conflicto_e_idempotente() {
+        let d = tempfile::tempdir().unwrap(); let r = d.path().join("phone");
+        fs::create_dir_all(r.join("sdcard/Backup")).unwrap();
+        fs::write(r.join("sdcard/Backup/a.jpg"), "VIEJO").unwrap();
+        fs::write(r.join("sdcard/Backup/igual.txt"), "I").unwrap();
+        fs::write(r.join("sdcard/Backup/solo_movil.jpg"), "S").unwrap();
+        let l = local_con(d.path(), &[("a.jpg", "NUEVO"), ("igual.txt", "I"), ("sub/n.txt", "N")]);
+        let adb = movil(r.clone(), Arc::new(AtomicUsize::new(0)), false);
+        let x = exportar(&adb, "M", &l, "/sdcard/Backup", &op(), &AtomicBool::new(false), &log()).unwrap();
+        assert_eq!((x.enviados, x.iguales, x.conflictos, x.errores), (2, 1, 1, 0));
+        assert_eq!(fs::read_to_string(r.join("sdcard/Backup/a.jpg")).unwrap(), "VIEJO", "no se pisa");
+        assert_eq!(fs::read_to_string(r.join("sdcard/Backup/sub/n.txt")).unwrap(), "N");
+        assert!(r.join("sdcard/Backup/solo_movil.jpg").exists());
+        let n = fs::read_dir(r.join("sdcard/Backup")).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("a_CONFLICTO_")).count();
+        assert_eq!(n, 1);
+        let y = exportar(&adb, "M", &l, "/sdcard/Backup", &op(), &AtomicBool::new(false), &log()).unwrap();
+        assert_eq!((y.enviados, y.iguales), (0, 3), "segunda ejecución idempotente");
+    }
+    #[test]
+    fn exportar_corrupto_se_detecta_sin_dejar_restos() {
+        let d = tempfile::tempdir().unwrap(); let r = d.path().join("phone"); fs::create_dir_all(r.join("sdcard/Backup")).unwrap();
+        let l = local_con(d.path(), &[("a.jpg", "A")]);
+        let adb = movil(r.clone(), Arc::new(AtomicUsize::new(0)), true);
+        let x = exportar(&adb, "M", &l, "/sdcard/Backup", &OpcionesAdb { reintentos: 2, ..op() }, &AtomicBool::new(false), &log()).unwrap();
+        assert_eq!((x.enviados, x.errores), (0, 1));
+        assert_eq!(fs::read_dir(r.join("sdcard/Backup")).unwrap().count(), 0, "sin a.jpg ni .part");
+    }
+    #[test]
+    fn exportar_a_dos_moviles_independientes() {
+        let d = tempfile::tempdir().unwrap();
+        let l = local_con(d.path(), &[("a.jpg", "A")]);
+        for m in ["m1", "m2"] {
+            let r = d.path().join(m); fs::create_dir_all(r.join("sdcard")).unwrap();
+            let adb = movil(r.clone(), Arc::new(AtomicUsize::new(0)), false);
+            assert_eq!(exportar(&adb, m, &l, "/sdcard/Backup", &op(), &AtomicBool::new(false), &log()).unwrap().enviados, 1);
+            assert_eq!(fs::read_to_string(r.join("sdcard/Backup/a.jpg")).unwrap(), "A");
+        }
+        assert!(exportar(&movil(d.path().join("m1"), Arc::new(AtomicUsize::new(0)), false), "m", &l, "", &op(), &AtomicBool::new(false), &log()).is_err());
+    }
+    #[test]
+    fn dos_moviles_a_un_disco_misma_ruta_no_se_pisa_y_uno_falla_el_otro_sigue() {
+        let d = tempfile::tempdir().unwrap(); let st = d.path().join("D_android_staging");
+        for (m, c) in [("m1", "UNO"), ("m2", "DOS")] { let f = d.path().join(m).join("sdcard/DCIM/a.jpg"); fs::create_dir_all(f.parent().unwrap()).unwrap(); fs::write(f, c).unwrap(); }
+        let a1 = movil(d.path().join("m1"), Arc::new(AtomicUsize::new(0)), false);
+        let a2 = movil(d.path().join("m2"), Arc::new(AtomicUsize::new(0)), false);
+        let a3 = movil(d.path().join("m3"), Arc::new(AtomicUsize::new(10_000)), false);
+        fs::create_dir_all(d.path().join("m3/sdcard")).unwrap(); fs::write(d.path().join("m3/sdcard/x.bin"), "x").unwrap();
+        let o = OpcionesAdb { reintentos: 1, ..op() };
+        let c = AtomicBool::new(false);
+        assert_eq!(importar(&a3, "M3", &carpeta_movil(&st, "M3"), &o, &c, &log()).unwrap().errores, 1);
+        importar(&a1, "M1", &carpeta_movil(&st, "M1"), &o, &c, &log()).unwrap();
+        importar(&a2, "M2", &carpeta_movil(&st, "M2"), &o, &c, &log()).unwrap();
+        assert_eq!(fs::read_to_string(st.join("M1/DCIM/a.jpg")).unwrap(), "UNO");
+        assert_eq!(fs::read_to_string(st.join("M2/DCIM/a.jpg")).unwrap(), "DOS");
+    }
+    #[test]
+    fn movil_a_dos_discos_con_omnidireccional_conserva_versiones() {
+        use crate::omni::{analizar, sincronizar, OmniOpciones};
+        let d = tempfile::tempdir().unwrap(); let (d1, d2) = (d.path().join("D1"), d.path().join("D2"));
+        let f = d.path().join("m/sdcard/DCIM/a.jpg"); fs::create_dir_all(f.parent().unwrap()).unwrap(); fs::write(f, "MOVIL").unwrap();
+        fs::create_dir_all(d2.join("DCIM")).unwrap(); fs::write(d2.join("DCIM/a.jpg"), "OTRO").unwrap(); fs::create_dir_all(&d1).unwrap();
+        let adb = movil(d.path().join("m"), Arc::new(AtomicUsize::new(0)), false);
+        importar(&adb, "M", &d1, &op(), &AtomicBool::new(false), &log()).unwrap();
+        let lg: crate::omni::LogOmni = Arc::new(|_, _| {});
+        let c = AtomicBool::new(false);
+        let dirs = vec![d1.to_string_lossy().to_string(), d2.to_string_lossy().to_string()];
+        let df = analizar(&dirs, &OmniOpciones::default(), &c, &lg);
+        sincronizar(&df, &OmniOpciones { espera_ms: 1, ..Default::default() }, None, &c, &lg);
+        assert_eq!(fs::read_to_string(d1.join("DCIM/a.jpg")).unwrap(), "MOVIL");
+        assert_eq!(fs::read_to_string(d2.join("DCIM/a.jpg")).unwrap(), "OTRO");
+        for dd in [&d1, &d2] { assert_eq!(fs::read_dir(dd.join("DCIM")).unwrap().count(), 2, "las dos versiones en cada disco"); }
+        assert!(d.path().join("m/sdcard/DCIM/a.jpg").exists(), "el móvil no se toca");
     }
 }

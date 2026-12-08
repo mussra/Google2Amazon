@@ -202,3 +202,10 @@ esac
     let (c, l) = correr(&["android", "importar", "--destino", dest.to_str().unwrap(), "--adb", ad, "--borrar-tras-verificar"]);
     assert_eq!(c, 0, "{l}");
 }
+
+#[cfg(unix)]
+#[test]
+fn android_exportar_comando_valida_uso() {
+    let (c, l) = correr(&["android", "exportar", "--adb", "/bin/true", "--serie", "S"]);
+    assert_eq!(c, 2, "{l}");
+}

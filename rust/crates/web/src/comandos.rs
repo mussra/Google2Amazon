@@ -37,7 +37,7 @@ BORRAR-DUPLICADOS (elimina lo que marcaste; plan = lista de {conservar: [rutas],
 ANDROID (ADB por USB o WiFi; copia SIEMPRE y verifica tamaño y SHA-256; borrar del móvil está APAGADO por defecto)
   organizador android dispositivos | conectar HOST:PUERTO | emparejar HOST:PUERTO CÓDIGO
   organizador android importar --destino DIR [--serie S] [--raiz /sdcard]... [--hilos 1-8] [--sin-verificar-hash] [--borrar-tras-verificar] [--simular] [--adb RUTA]
-  Vuelca a DIR_android_staging/<serie>; después usa `copiar` desde esa carpeta. Reanuda si se corta.
+  organizador android exportar --origen CARPETA_PC --remoto /sdcard/Backup [--serie S]   (PC al móvil: nunca pisa ni borra; conflicto = las dos versiones)\n  Vuelca a DIR_android_staging/<serie>; después usa `copiar` desde esa carpeta. Reanuda si se corta.
 
 SINCRONIZAR (omnidireccional: cada carpeta acaba con TODOS los ficheros de todas; NUNCA borra)
   --contenido   no recopia lo que ya existe con otro nombre (mismo contenido)
@@ -144,7 +144,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--informe" => a.informe = Some(val("--informe")?),
             "--apagar-en" => a.apagar_en = Some(val("--apagar-en")?),
             "--sesiones" => a.sesiones = Some(val("--sesiones")?),
-            k @ ("--excluir" | "--mascara-incluir" | "--mascara-excluir" | "--tam-min" | "--tam-max" | "--renombrar-busca" | "--renombrar-reemplaza" | "--campo" | "--umbral" | "--serie" | "--raiz" | "--hilos" | "--adb" | "--staging") => {
+            k @ ("--excluir" | "--mascara-incluir" | "--mascara-excluir" | "--tam-min" | "--tam-max" | "--renombrar-busca" | "--renombrar-reemplaza" | "--campo" | "--umbral" | "--serie" | "--raiz" | "--hilos" | "--adb" | "--staging" | "--remoto") => {
                 let v = val(k)?; a.extra.push((k.trim_start_matches("--").to_string(), v))
             }
             s if s.starts_with("--") => a.flags.push(s.trim_start_matches("--").to_string()),
@@ -346,7 +346,18 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
                         Err(e) => { err(&e); 1 }
                     }
                 }
-                _ => { err(&format!("android: dispositivos | conectar HOST:PUERTO | emparejar HOST:PUERTO CÓDIGO | importar --destino DIR\n\n{AYUDA}")); 2 }
+                "exportar" => {
+                    let serie = match ex("serie") { Some(s) => s, None => match adb.dispositivos() {
+                        Ok(d) => { let l: Vec<_> = d.into_iter().filter(|x| x.listo()).collect(); if l.len() == 1 { l[0].serie.clone() } else { err(&format!("Hay {} móviles listos: indica --serie.", l.len())); return 2 } }
+                        Err(e) => { err(&e); return 1 } } };
+                    let (Some(o_), Some(rem)) = (a.origen.first(), ex("remoto")) else { err("android exportar --origen CARPETA_PC --remoto CARPETA_MOVIL [--serie S]"); return 2 };
+                    let lg: LogAdb = { let s = sal.clone(); Arc::new(move |m, e| s(m, e)) };
+                    match exportar(&adb, &serie, Path::new(o_), &rem, &OpcionesAdb::default(), &cancelar, &lg) {
+                        Ok(r) => { out(&format!("Resumen: {} enviados ({:.1} MB), {} ya estaban, {} con conflicto (las dos versiones conservadas), {} errores. No se ha pisado ni borrado nada del móvil.", r.enviados, r.bytes as f64 / 1_048_576.0, r.iguales, r.conflictos, r.errores)); if r.errores > 0 { 1 } else { 0 } }
+                        Err(e) => { err(&e); 1 }
+                    }
+                }
+                _ => { err(&format!("android: dispositivos | conectar HOST:PUERTO | emparejar HOST:PUERTO CÓDIGO | importar --destino DIR | exportar --origen DIR --remoto RUTA\n\n{AYUDA}")); 2 }
             }
         }
         "regex" => {

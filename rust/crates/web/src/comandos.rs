@@ -34,6 +34,10 @@ BORRAR-DUPLICADOS (elimina lo que marcaste; plan = lista de {conservar: [rutas],
                          Borrar parecidas comprueba el pHash en vez del SHA-256; nunca borra una imagen que ya no se parezca.
   `duplicados ... --json` imprime los grupos en una línea JSON (para interfaces).
 
+RECIBIR (receptor de móviles: el móvil envía bajo demanda; nunca borra; verifica SHA-256)
+  organizador recibir --destino DIR (--clave CLAVE | --sin-clave) [--puerto 8765]
+  La clave (mín. 8 caracteres) es lo normal. --sin-clave es una decisión consciente: se muestra 'escuchando, sin clave, solo WiFi de casa'. Nunca se escucha sin clave por defecto.
+
 ANDROID (ADB por USB o WiFi; copia SIEMPRE y verifica tamaño y SHA-256; borrar del móvil está APAGADO por defecto)
   organizador android dispositivos | conectar HOST:PUERTO | emparejar HOST:PUERTO CÓDIGO
   organizador android importar --destino DIR [--serie S] [--raiz /sdcard]... [--hilos 1-8] [--sin-verificar-hash] [--borrar-tras-verificar] [--simular] [--adb RUTA]
@@ -144,7 +148,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--informe" => a.informe = Some(val("--informe")?),
             "--apagar-en" => a.apagar_en = Some(val("--apagar-en")?),
             "--sesiones" => a.sesiones = Some(val("--sesiones")?),
-            k @ ("--excluir" | "--mascara-incluir" | "--mascara-excluir" | "--tam-min" | "--tam-max" | "--renombrar-busca" | "--renombrar-reemplaza" | "--campo" | "--umbral" | "--serie" | "--raiz" | "--hilos" | "--adb" | "--staging" | "--remoto") => {
+            k @ ("--excluir" | "--mascara-incluir" | "--mascara-excluir" | "--tam-min" | "--tam-max" | "--renombrar-busca" | "--renombrar-reemplaza" | "--campo" | "--umbral" | "--serie" | "--raiz" | "--hilos" | "--adb" | "--staging" | "--remoto" | "--clave" | "--puerto") => {
                 let v = val(k)?; a.extra.push((k.trim_start_matches("--").to_string(), v))
             }
             s if s.starts_with("--") => a.flags.push(s.trim_start_matches("--").to_string()),
@@ -170,7 +174,7 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
     };
     let f = |n: &str| a.flags.iter().any(|x| x == n);
     for x in &a.flags {
-        let ok = ["todo", "mover", "hash", "saltar-iguales", "simular", "completo", "vacios", "borrar-sobrantes", "papelera", "contenido", "help", "sin-navegador", "json", "definitivo", "apagar-al-terminar", "sensible", "similares", "sin-verificar-hash", "borrar-tras-verificar"];
+        let ok = ["todo", "mover", "hash", "saltar-iguales", "simular", "completo", "vacios", "borrar-sobrantes", "papelera", "contenido", "help", "sin-navegador", "json", "definitivo", "apagar-al-terminar", "sensible", "similares", "sin-verificar-hash", "borrar-tras-verificar", "sin-clave"];
         if !ok.contains(&x.as_str()) { err(&format!("Opción desconocida: --{x}\n\n{AYUDA}")); return 2; }
     }
     match a.cmd.as_str() {
@@ -303,6 +307,26 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
             let r = sincronizar(&diffs, &o, None, &cancelar, &lg);
             out(&format!("Resumen: {} copiados ({} conflictos con las dos versiones conservadas), {} errores, {} pendientes por cancelación. Nada se ha borrado.", r.copiados, r.conflictos, r.errores, r.pendientes));
             if r.errores > 0 { 1 } else { 0 }
+        }
+        "recibir" => {
+            use organizador_core::receptor::*;
+            let ex = |k: &str| a.extra.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+            let Some(d) = a.destino.first() else { err("recibir necesita --destino CARPETA y una clave (--clave K) o, a propósito, --sin-clave"); return 2 };
+            let mut c = ConfigRecibir::nueva(Path::new(d));
+            c.clave = ex("clave").unwrap_or_default();
+            c.permitir_sin_clave = f("sin-clave");
+            if !c.clave.is_empty() && c.permitir_sin_clave { err("--clave y --sin-clave son incompatibles"); return 2; }
+            if let Some(p) = ex("puerto") { match p.parse::<u16>() { Ok(p) if p > 0 => c.puerto = p, _ => { err("--puerto: número de 1 a 65535"); return 2 } } }
+            let lg: LogRec = { let s = sal.clone(); Arc::new(move |m, e| s(m, e)) };
+            match iniciar(&c, lg) {
+                Err(e) => { err(&e); 2 }
+                Ok(r) => {
+                    out(&format!("ESTADO: {}", r.modo));
+                    out(&format!("Puerto {}. IP de este PC: {}. Se detiene con Cancelar (o Ctrl+C).", r.puerto, ip_local().unwrap_or_else(|| "desconocida".into())));
+                    while !cancelar.load(Ordering::Relaxed) { std::thread::sleep(std::time::Duration::from_millis(200)); }
+                    r.detener(); out("Receptor detenido."); 0
+                }
+            }
         }
         "android" => {
             use organizador_core::adb::*;

@@ -209,3 +209,26 @@ fn android_exportar_comando_valida_uso() {
     let (c, l) = correr(&["android", "exportar", "--adb", "/bin/true", "--serie", "S"]);
     assert_eq!(c, 2, "{l}");
 }
+
+#[test]
+fn recibir_exige_clave_o_sin_clave_explicito_y_se_cancela() {
+    let d = tempfile::tempdir().unwrap();
+    let ds = d.path().to_str().unwrap();
+    let (c, l) = correr(&["recibir", "--destino", ds]);
+    assert_eq!(c, 2, "{l}");
+    assert!(l.contains("Sin clave no se escucha por defecto"), "{l}");
+    assert_eq!(correr(&["recibir", "--destino", ds, "--clave", "corta"]).0, 2);
+    assert_eq!(correr(&["recibir", "--destino", ds, "--clave", "clave-larga-1", "--sin-clave"]).0, 2);
+    assert_eq!(correr(&["recibir"]).0, 2);
+    // con permiso explícito arranca y se detiene al cancelar; muestra el estado
+    let log = Arc::new(Mutex::new(String::new())); let l2 = log.clone();
+    let sal: Salida = Arc::new(move |m, _| { l2.lock().unwrap().push_str(m); l2.lock().unwrap().push('\n'); });
+    let can = Arc::new(AtomicBool::new(false)); let c2 = can.clone();
+    let a: Vec<String> = ["recibir", "--destino", ds, "--sin-clave", "--puerto", "18765"].iter().map(|s| s.to_string()).collect();
+    let h = std::thread::spawn(move || ejecutar(&a, sal, c2));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert!(log.lock().unwrap().contains("ESTADO: escuchando, sin clave, solo WiFi de casa"), "{}", log.lock().unwrap());
+    can.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(h.join().unwrap(), 0);
+    assert!(log.lock().unwrap().contains("Receptor detenido"));
+}

@@ -19,3 +19,12 @@ Carta blanca de Ant: decidir sin bloquear. Fuera de ella: merge a main, publicar
 16. Conflicto (misma ruta, contenido distinto): se conservan las dos versiones; la ajena se copia como `nombre_CONFLICTO_<hash8>.ext`. El nombre depende del contenido, así repetir no copia nada.
 17. Comparación por defecto: tamaño, luego fecha (tolerancia 2 s), luego hash si hay duda. `--hash` fuerza hash; `--contenido` ignora nombres.
 18. Cada copia va a .tmp, se verifica por tamaño y SHA-256 y se renombra; 3 intentos; 4 hilos en paralelo.
+
+## Cierre imágenes parecidas (confirmado para el parte de las 7:00)
+19. Opt-in: "Buscar también imágenes parecidas" (--similares) viene DESMARCADA por defecto. Nada se elimina sin selección deliberada de ficheros por grupo.
+20. Papelera por defecto: la eliminación va a la papelera; el borrado directo solo con la opción explícita "definitivo".
+21. Modo exacto: una imagen parecida pero no idéntica no se borra nunca. Solo se elimina un fichero marcado como parecido si, justo antes, se comprueba su pHash contra un fichero conservado; los grupos exactos exigen mismo SHA-256.
+
+## Qué está probado y qué falta
+- Probado con tests automáticos, headless (Chrome) y datos desechables en Linux: copia, verificación, duplicados, parecidas, sesiones, regex, omnidireccional, consola, API web.
+- Falta validar en Windows real: apagado del equipo, detección de volúmenes, ventana propia, papelera de Windows, rendimiento de parecidas (O(n²), HEIC no se decodifica).

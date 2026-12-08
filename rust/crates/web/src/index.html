@@ -33,8 +33,8 @@ input[type=text]{width:100%;font:inherit;color:var(--tx);background:#0f131b;bord
 <header><h1>🗂️ Organizador Inteligente</h1><span class="sp"></span><span style="color:var(--tx2)" id="ver">v19 · núcleo Rust</span><button onclick="salir()">Salir</button></header>
 <nav id="tabs"><button data-t="copiar" class="on">Copiar</button><button data-t="duplicados">Duplicados</button><button data-t="espejo">Espejo</button><button data-t="sincronizar">Sincronizar</button><button data-t="android">Android</button><button data-t="recibir">Recibir</button><button data-t="consola">Consola</button></nav>
 <main>
-<div class="card" id="cO"><h3 id="tO">Carpetas de origen</h3><div id="lO"></div><button class="mini" onclick="elegir('O')">+ Añadir carpeta</button></div>
-<div class="card" id="cD"><h3>Carpetas de destino</h3><div id="lD"></div><button class="mini" onclick="elegir('D')">+ Añadir carpeta</button></div>
+<div class="card" id="cO"><h3 id="tO">Carpetas de origen</h3><div id="lO"></div><button class="mini" onclick="elegir('O')">+ Añadir carpeta</button> <input type="text" id="rO" placeholder="…o pega aquí una ruta y pulsa Enter" style="width:55%" onkeydown="if(event.key==='Enter')anadirRuta('O')"><span id="mO" style="font-size:12px;color:var(--err)"></span></div>
+<div class="card" id="cD"><h3>Carpetas de destino</h3><div id="lD"></div><button class="mini" onclick="elegir('D')">+ Añadir carpeta</button> <input type="text" id="rD" placeholder="…o pega aquí una ruta y pulsa Enter" style="width:55%" onkeydown="if(event.key==='Enter')anadirRuta('D')"><span id="mD" style="font-size:12px;color:var(--err)"></span></div>
 <div class="card" id="cOp"><h3>Opciones</h3><div class="opts" id="opts"></div><div id="pat" style="margin-top:12px"><small style="color:var(--tx2)">Nombre de los ficheros copiados (plantilla)</small><input type="text" id="patron" value="{nombre_origen}"></div></div>
 <div class="card" id="cR" style="display:none"><h3>Receptor de móviles</h3><small>El móvil envía bajo demanda a este PC por WiFi. Se verifica SHA-256, nunca se pisa nada y el receptor nunca borra.</small>
 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0"><small>Clave (mín. 8 caracteres)</small><input type="password" id="x_clave" autocomplete="new-password" style="max-width:240px" oninput="av()"><small style="color:var(--tx2)">La misma que pones en la app. No se guarda ni se muestra.</small></div>
@@ -65,7 +65,7 @@ input[type=text]{width:100%;font:inherit;color:var(--tx);background:#0f131b;bord
 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"><input type="text" id="rxv" placeholder="valor del bloque…" style="max-width:200px"><span id="rxb"></span></div>
 <div id="rxr" style="max-height:300px;overflow:auto;background:#0b0f16;border-radius:8px;padding:6px;font:12px Consolas,monospace"></div><div id="rxs" style="margin:6px 0;color:var(--tx2)"></div>
 <div style="display:flex;gap:8px;justify-content:flex-end"><button onclick="document.getElementById('rdlg').style.display='none'">Cancelar</button><button class="pri" onclick="rxAplicar()">Aplicar</button></div></div></div>
-<div class="dlg" id="dlg"><div><b>Elegir carpeta</b><div class="row"><div class="p" id="dp"></div></div><div id="dl"></div>
+<div class="dlg" id="dlg"><div><b>Elegir carpeta</b><div class="row"><input type="text" id="dp" placeholder="Escribe o pega una ruta completa y pulsa Enter" spellcheck="false" autocomplete="off" onkeydown="if(event.key==='Enter'){event.preventDefault();irEscrita()}"><button class="mini" onclick="irEscrita()">Ir</button></div><div id="dmsg" style="min-height:18px;font-size:12px;color:var(--err)"></div><div id="dl"></div>
 <div style="display:flex;gap:8px;justify-content:flex-end"><button onclick="cerrar()">Cancelar</button><button class="pri" id="dok" onclick="aceptar()">Usar esta carpeta</button></div></div></div>
 <script>
 const T=new URLSearchParams(location.search).get('t')||sessionStorage.t;sessionStorage.t=T;history.replaceState(null,'','/');
@@ -94,13 +94,19 @@ function av(){eq();if(tab=='recibir'){const b=document.getElementById('rbanner')
  a.style.display=m?'block':'none';a.textContent=m}
 document.getElementById('tabs').onclick=e=>{if(e.target.dataset.t&&!job){tab=e.target.dataset.t;draw()}};
 function elegir(w){lado=w;ir('')}
-async function ir(p){const r=await api('/api/dir?path='+encodeURIComponent(p));cur=r.path;document.getElementById('dlg').classList.add('on');
- document.getElementById('dp').textContent=cur||'Este equipo';const sep=cur.includes('\\')?'\\':'/';
+function limpiaRuta(t){t=t.trim();if(t.length>1&&t[0]=='"'&&t[t.length-1]=='"')t=t.slice(1,-1);return t.trim()}
+async function irEscrita(){const v=limpiaRuta(document.getElementById('dp').value);if(!v){ir('');return}await ir(v)}
+async function ir(p){const r=await api('/api/dir?path='+encodeURIComponent(p));const msg=document.getElementById('dmsg'),box=document.getElementById('dp');
+ document.getElementById('dlg').classList.add('on');
+ if(r.error){msg.textContent='❌ No se puede abrir «'+p+'»: la carpeta no existe o no hay permiso ('+r.error+'). Revisa la ruta.';document.getElementById('dok').disabled=true;return}
+ msg.textContent='';cur=r.path;box.value=cur;const sep=cur.includes('\\')?'\\':'/';
  let h='';if(r.padre!==null&&cur)h+=`<div data-p="${r.padre}">⬆ Subir</div>`;
  if(r.casa&&!cur)h+=`<div data-p="${r.casa}">🏠 ${r.casa}</div>`;
- if(r.error)h+=`<div style="color:var(--err)">${r.error}</div>`;
  h+=(r.dirs||[]).map(d=>`<div data-p="${r.absolutos?d:(cur.endsWith(sep)?cur+d:cur+sep+d)}">📁 ${d}</div>`).join('');
  const dl=document.getElementById('dl');dl.innerHTML=h;dl.onclick=e=>{const p=e.target.dataset.p;if(p!==undefined)ir(p)};document.getElementById('dok').disabled=!cur}
+async function anadirRuta(w){const i=document.getElementById('r'+w),m=document.getElementById('m'+w),v=limpiaRuta(i.value);if(!v)return;
+ const r=await api('/api/dir?path='+encodeURIComponent(v));if(r.error){m.textContent='❌ «'+v+'» no existe o no se puede abrir.';return}
+ m.textContent='';const a=w=='O'?O:D;if(!a.includes(r.path)){if(tab=='espejo'&&w=='O')a.length=0;a.push(r.path)}i.value='';lista(w);GU()}
 function cerrar(){document.getElementById('dlg').classList.remove('on')}
 function aceptar(){if(lado=='L'){if(cur){L().value=(L().value.trimEnd()+' '+(lineaFlag?lineaFlag+' ':'')+q(cur)).trim()+' ';constructor()}cerrar();return}const a=lado=='O'?O:D;if(cur&&!a.includes(cur)){if(tab=='espejo'&&lado=='O')a.length=0;a.push(cur)}lista(lado);GU();cerrar()}
 const CMDS={android:{c:[['--destino','+ Destino']],o:[['--simular','simular'],['--sin-verificar-hash','sin SHA-256',1],['--borrar-tras-verificar','borrar del móvil tras verificar',1]]},

@@ -131,4 +131,11 @@ fn explorador_de_carpetas_lista_solo_directorios() {
     let v: serde_json::Value = serde_json::from_str(&r).unwrap();
     assert_eq!(v["dirs"], serde_json::json!(["sub"]));
     assert_eq!(v["ficheros"], 1);
+    // Ruta escrita a mano que no existe, o que es un fichero: error (la GUI lo muestra y no la acepta)
+    for mala in [tmp.path().join("no_existe"), tmp.path().join("f.txt")] {
+        let q = mala.to_str().unwrap().replace('/', "%2F");
+        let (_, r) = http(p, "GET", &format!("/api/dir?path={q}"), None, Some(&t), "");
+        let v: serde_json::Value = serde_json::from_str(&r).unwrap();
+        assert!(v["error"].is_string(), "{r}");
+    }
 }

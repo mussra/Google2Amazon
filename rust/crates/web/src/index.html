@@ -30,7 +30,7 @@ input[type=text]{width:100%;font:inherit;color:var(--tx);background:#0f131b;bord
 .grp{border:1px solid var(--line);border-radius:8px;margin:8px 0;padding:8px 10px;font-family:Consolas,monospace;font-size:12.5px}.grp b{font-family:inherit;color:var(--tx2);font-weight:500}
 .aviso{border:1px solid var(--warn);color:var(--warn);border-radius:8px;padding:8px 12px;margin-bottom:12px;display:none}
 </style></head><body>
-<header><h1>🗂️ Organizador Inteligente</h1><span class="sp"></span><span style="color:var(--tx2)" id="ver">v19 · núcleo Rust</span><button onclick="salir()">Salir</button></header>
+<header><h1>🗂️ Organizador Inteligente</h1><span class="sp"></span><span style="color:var(--tx2)" id="ver">__VERSION__ · núcleo Rust</span><button onclick="salir()">Salir</button></header>
 <nav id="tabs"><button data-t="copiar" class="on">Copiar</button><button data-t="duplicados">Duplicados</button><button data-t="espejo">Espejo</button><button data-t="sincronizar">Sincronizar</button><button data-t="android">Android</button><button data-t="recibir">Recibir</button><button data-t="consola">Consola</button></nav>
 <main>
 <div class="card" id="cO"><h3 id="tO">Carpetas de origen</h3><div id="lO"></div><button class="mini" onclick="elegir('O')">+ Añadir carpeta</button> <input type="text" id="rO" placeholder="…o pega aquí una ruta y pulsa Enter" style="width:55%" onkeydown="if(event.key==='Enter')anadirRuta('O')"><span id="mO" style="font-size:12px;color:var(--err)"></span></div>

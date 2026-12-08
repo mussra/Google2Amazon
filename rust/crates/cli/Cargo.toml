@@ -1,6 +1,6 @@
 [package]
 name = "organizador-cli"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 description = "Organizador Inteligente (Rust): copia verificada, duplicados y espejo desde consola"
 

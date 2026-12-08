@@ -1,6 +1,6 @@
 [package]
 name = "organizador-web"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 description = "Interfaz gráfica local del Organizador (servidor en 127.0.0.1 + página), sobre el mismo núcleo"
 

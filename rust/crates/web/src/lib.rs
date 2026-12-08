@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 const INDEX: &str = include_str!("index.html");
+/// Versión mostrada en la cabecera: la del workspace (Cargo.toml), "v0.22" si el parche es 0.
+pub fn version_corta() -> String { let v = env!("CARGO_PKG_VERSION"); format!("v{}", v.strip_suffix(".0").unwrap_or(v)) }
 
 #[derive(Default)]
 struct Trabajo {
@@ -159,7 +161,7 @@ fn atender(mut c: TcpStream, st: Arc<Estado>) -> Option<()> {
     let tok_ok = q("t").as_deref() == Some(&st.token) || req.cab.iter().any(|(k, v)| k == "x-token" && v == &st.token);
     if !host_ok || !tok_ok { responder(&mut c, 403, "text/plain", b"prohibido"); return Some(()); }
     match (req.metodo.as_str(), req.ruta.as_str()) {
-        ("GET", "/") => responder(&mut c, 200, "text/html; charset=utf-8", INDEX.as_bytes()),
+        ("GET", "/") => responder(&mut c, 200, "text/html; charset=utf-8", INDEX.replace("__VERSION__", &version_corta()).as_bytes()),
         ("GET", "/api/dir") => json_resp(&mut c, listar(q("path").unwrap_or_default())),
         ("POST", "/api/run") => {
             let v: Value = serde_json::from_slice(&req.cuerpo).unwrap_or(Value::Null);
@@ -278,4 +280,15 @@ fn lanzar(st: &Arc<Estado>, v: Value) -> Value {
         g.hecho = true;
     });
     json!({"ok": true})
+}
+
+#[cfg(test)]
+mod prueba_version {
+    #[test]
+    fn la_cabecera_usa_la_version_del_workspace() {
+        assert!(super::INDEX.contains("__VERSION__") && !super::INDEX.contains("v19"), "la página no lleva versión fija");
+        let v = super::version_corta();
+        let cargo = env!("CARGO_PKG_VERSION");
+        assert!(v.starts_with('v') && cargo.starts_with(&v[1..]), "{v} vs {cargo}");
+    }
 }

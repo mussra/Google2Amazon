@@ -275,7 +275,7 @@ impl SyncEngine {
         if self.cfg.fecha_origen == "mejor" && crate::naming::usa_fecha(p) && self.fecha_ref(archivo).is_none() && !self.cfg.patron_sin_fecha.is_empty() {
             return self.cfg.patron_sin_fecha.clone();
         }
-        p.clone()
+        crate::naming::patron_compatible(p).to_string()
     }
 
     fn nombre_de(&self, patron: &str, archivo: &Path, n: usize) -> String {

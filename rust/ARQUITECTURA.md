@@ -41,3 +41,7 @@ comportamiento: cada test Python (108) tiene que tener su equivalente Rust antes
 - Paralelismo con `rayon` (reemplaza ThreadPoolExecutor).
 - Compilación cruzada a Windows: se hará en CI de Windows (workflow manual, sin artefactos, igual que el .exe actual); aquí solo se verifica Linux.
 - Limitación de este entorno: no hay webkit/GTK, por lo que el esqueleto Tauri no se puede compilar aquí hasta la fase 5 (se compilará en el runner de Windows).
+
+### Últimas opciones de la GUI
+
+La interfaz recuerda automáticamente las carpetas, la fórmula, los filtros y las opciones habituales de cada pestaña en `ultimas-opciones-gui.json`, dentro de la carpeta local del Organizador. El archivo es independiente de las sesiones con nombre y se lee aunque el proceso se abra con otro puerto. Una lista vacía o una opción desmarcada también se recuerdan. Las carpetas se recuerdan por ruta; para identificar discos por volumen aunque cambie su letra se sigue usando una sesión con nombre. El borrador de Consola y la clave de Recibir no se guardan. Las opciones con riesgo (mover o borrar archivos, apagar, desactivar la verificación, escuchar sin clave) se desactivan al volver a abrir el programa; no se ejecuta nada automáticamente.

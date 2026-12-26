@@ -485,6 +485,30 @@ mod tests {
     }
 
     #[test]
+    fn directorio_correcto_usa_exif_y_conserva_nombre_normal_y_motion() {
+        let d = tempfile::tempdir().unwrap();
+        let destino = d.path().join("Fotos Camara");
+        let mut c = cfg(&destino, K, false);
+        c.plantilla = crate::naming::PATRON_DIRECTORIO_CORRECTO.into();
+        let r = iniciar(&c, lg()).unwrap();
+        let h = [("X-Token", K), ("X-Device", "Pixel")];
+        let mt = 1_662_706_288i64; // distinto de la fecha del nombre y del EXIF
+        let base = crate::fechas::pruebas::jpeg_con_exif("2024:08:29 14:58:00");
+        for nombre in ["PXL_20230101_145800712.jpg", "PXL_20230101_145800712_MP.jpg", "PXL_20230101_145800712.MP.jpg", "2026-09-13-PXL_20230101_145800713.jpg"] {
+            let mut jpg = base.clone();
+            // Simula el JPEG con datos de vídeo tras el marcador de fin de imagen.
+            if nombre.ends_with("MP.jpg") { jpg.extend_from_slice(b"\0\0\0\x14ftypisom\0\0\0\0isom"); }
+            let rel = format!("DCIM/Camera/{nombre}");
+            let url = format!("/api/v1/file?path={rel}&size={}&sha256={}&mtime={mt}", jpg.len(), sha(&jpg));
+            assert_eq!(http(r.puerto, "PUT", &url, &h, &jpg).0, 200);
+            let final_path = destino.join("2024_08_29").join(format!("2024-08-29-{}", nombre.strip_prefix("2026-09-13-").unwrap_or(nombre)));
+            assert_eq!(std::fs::read(&final_path).unwrap(), jpg, "EXIF de captura y bytes íntegros: {nombre}");
+            assert_eq!(filetime::FileTime::from_last_modification_time(&std::fs::metadata(final_path).unwrap()).unix_seconds(), mt);
+        }
+        r.detener();
+    }
+
+    #[test]
     fn plantilla_carpeta_y_nombre_por_fecha() {
         let d = tempfile::tempdir().unwrap();
         let mut c = cfg(d.path(), "clavelarga1", false); c.plantilla = "{año}_{mes}_{dia}/{fecha}_{nombre_limpio}".into();

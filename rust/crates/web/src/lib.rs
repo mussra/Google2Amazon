@@ -9,6 +9,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 pub mod comandos;
+mod ultimas_opciones;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -33,6 +34,8 @@ struct Estado {
     puerto: u16,
     trabajo: Mutex<Option<Arc<Mutex<Trabajo>>>>,
     bytes: Arc<AtomicU64>,
+    ruta_opciones: PathBuf,
+    opciones: Mutex<std::io::Result<serde_json::Map<String, Value>>>,
 }
 
 fn aleatorio() -> String {
@@ -49,7 +52,9 @@ fn aleatorio() -> String {
 pub fn iniciar() -> std::io::Result<(u16, String)> {
     let l = TcpListener::bind("127.0.0.1:0")?;
     let puerto = l.local_addr()?.port();
-    let st = Arc::new(Estado { token: aleatorio(), puerto, trabajo: Mutex::new(None), bytes: Arc::new(AtomicU64::new(0)) });
+    let ruta_opciones = organizador_core::sessions::carpeta_app().join("ultimas-opciones-gui.json");
+    let opciones = Mutex::new(ultimas_opciones::cargar(&ruta_opciones));
+    let st = Arc::new(Estado { token: aleatorio(), puerto, trabajo: Mutex::new(None), bytes: Arc::new(AtomicU64::new(0)), ruta_opciones, opciones });
     let token = st.token.clone();
     std::thread::spawn(move || {
         for c in l.incoming().flatten() {
@@ -161,7 +166,7 @@ fn atender(mut c: TcpStream, st: Arc<Estado>) -> Option<()> {
     let tok_ok = q("t").as_deref() == Some(&st.token) || req.cab.iter().any(|(k, v)| k == "x-token" && v == &st.token);
     if !host_ok || !tok_ok { responder(&mut c, 403, "text/plain", b"prohibido"); return Some(()); }
     match (req.metodo.as_str(), req.ruta.as_str()) {
-        ("GET", "/") => responder(&mut c, 200, "text/html; charset=utf-8", INDEX.replace("__VERSION__", &version_corta()).as_bytes()),
+        ("GET", "/") => responder(&mut c, 200, "text/html; charset=utf-8", INDEX.replace("__VERSION__", &version_corta()).replace("__PATRON_DIRECTORIO__", organizador_core::naming::PATRON_DIRECTORIO_CORRECTO).as_bytes()),
         ("GET", "/api/dir") => json_resp(&mut c, listar(q("path").unwrap_or_default())),
         ("POST", "/api/run") => {
             let v: Value = serde_json::from_slice(&req.cuerpo).unwrap_or(Value::Null);
@@ -190,10 +195,40 @@ fn atender(mut c: TcpStream, st: Arc<Estado>) -> Option<()> {
             })();
             match r { Some(b) => responder(&mut c, 200, "image/jpeg", &b), None => responder(&mut c, 404, "text/plain", b"sin miniatura") }
         }
+        ("GET", "/api/ultimas-opciones") => {
+            let datos = st.opciones.lock().unwrap();
+            match &*datos {
+                Ok(pestanas) => json_resp(&mut c, json!({"ok":true,"pestanas":pestanas})),
+                Err(e) => json_resp(&mut c, json!({"ok":false,"error":e.to_string()})),
+            }
+        }
+        ("POST", "/api/ultimas-opciones") => {
+            let v: Value = serde_json::from_slice(&req.cuerpo).unwrap_or(Value::Null);
+            let mut datos = st.opciones.lock().unwrap();
+            let r = match &mut *datos {
+                Ok(datos) => ultimas_opciones::guardar(&st.ruta_opciones, datos, v["tab"].as_str().unwrap_or_default(), &v["estado"])
+                    .map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            json_resp(&mut c, match r { Ok(()) => json!({"ok":true}), Err(e) => json!({"ok":false,"error":e}) });
+        }
         ("GET", "/api/sesiones") => {
             let g = organizador_core::sessions::GestorSesiones::abrir(&organizador_core::sessions::fichero_por_defecto());
             let v: Vec<Value> = g.sesiones().iter().map(|s| json!({"name": s.name, "origenes": s.origenes.len(), "destinos": s.destinos.len()})).collect();
             json_resp(&mut c, json!({"sesiones": v}));
+        }
+        ("POST", "/api/nombre") => {
+            let v: Value = serde_json::from_slice(&req.cuerpo).unwrap_or(Value::Null);
+            let get = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("");
+            let (p, b, r) = (get("patron"), get("busca"), get("reemplaza"));
+            if [p, b, r].iter().any(|s| s.len() > 4000) {
+                json_resp(&mut c, json!({"error": "Fórmula o regex demasiado largos para la vista previa."}));
+            } else {
+                match organizador_core::naming::ejemplo_plantilla(p, b, r) {
+                    Ok((entrada, salida)) => json_resp(&mut c, json!({"entrada": entrada, "salida": salida})),
+                    Err(e) => json_resp(&mut c, json!({"error": e})),
+                }
+            }
         }
         ("POST", "/api/regex") => {
             use organizador_core::regex_wizard as rw;

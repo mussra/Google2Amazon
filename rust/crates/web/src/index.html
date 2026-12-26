@@ -32,10 +32,26 @@ input[type=text]{width:100%;font:inherit;color:var(--tx);background:#0f131b;bord
 </style></head><body>
 <header><h1>🗂️ Organizador Inteligente</h1><span class="sp"></span><span style="color:var(--tx2)" id="ver">__VERSION__ · núcleo Rust</span><button onclick="salir()">Salir</button></header>
 <nav id="tabs"><button data-t="copiar" class="on">Copiar</button><button data-t="duplicados">Duplicados</button><button data-t="espejo">Espejo</button><button data-t="sincronizar">Sincronizar</button><button data-t="android">Android</button><button data-t="recibir">Recibir</button><button data-t="consola">Consola</button></nav>
-<main>
+<main inert>
+<div id="estadoOpciones" role="status" style="color:var(--warn);margin-bottom:8px">Cargando las últimas opciones…</div>
 <div class="card" id="cO"><h3 id="tO">Carpetas de origen</h3><div id="lO"></div><button class="mini" onclick="elegir('O')">+ Añadir carpeta</button> <input type="text" id="rO" placeholder="…o pega aquí una ruta y pulsa Enter" style="width:55%" onkeydown="if(event.key==='Enter')anadirRuta('O')"><span id="mO" style="font-size:12px;color:var(--err)"></span></div>
 <div class="card" id="cD"><h3>Carpetas de destino</h3><div id="lD"></div><button class="mini" onclick="elegir('D')">+ Añadir carpeta</button> <input type="text" id="rD" placeholder="…o pega aquí una ruta y pulsa Enter" style="width:55%" onkeydown="if(event.key==='Enter')anadirRuta('D')"><span id="mD" style="font-size:12px;color:var(--err)"></span></div>
-<div class="card" id="cOp"><h3>Opciones</h3><div class="opts" id="opts"></div><div id="pat" style="margin-top:12px"><small style="color:var(--tx2)">Nombre de los ficheros copiados (plantilla)</small><input type="text" id="patron" value="{nombre_origen}"><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><button class="mini" onclick="document.getElementById('patron').value='{nombre_origen}'">Nombre original</button><button class="mini" onclick="document.getElementById('patron').value='{fecha_hora}'">Espejo móvil (AAAAMMDD_HHMMSS)</button><button class="mini" onclick="presetDC()">DirectorioCorrecto (carpeta por día)</button></div><small style="color:var(--tx2)">Si dos coinciden, el segundo lleva sufijo. También: {fecha}, {nombre_limpio} (sin fecha previa), {dispositivo} (solo en Recibir: nombre del móvil; sin él no hay carpeta por móvil), {fecha_hora}, {hora_fichero}, {fecha_fichero}, {secuencial}, {ruta}.</small></div></div>
+<div class="card" id="cOp"><h3>Opciones</h3><div class="opts" id="opts"></div><div id="pat" style="margin-top:12px">
+<label for="patron">Fórmula dinámica · carpeta y nombre</label>
+<input type="text" id="patron" value="__PATRON_DIRECTORIO__" spellcheck="false" autocomplete="off" oninput="cambioNombre()">
+<div id="variables" style="margin:6px 0;display:flex;gap:6px;flex-wrap:wrap" aria-label="Insertar variable"></div>
+<div style="margin:6px 0;display:flex;gap:6px;flex-wrap:wrap">
+<button class="mini" id="presetOriginal" onclick="elegirPlantilla('{nombre_origen}',false)">Nombre original</button>
+<button class="mini" onclick="elegirPlantilla('{fecha_hora}',true)">Espejo móvil (AAAAMMDD_HHMMSS)</button>
+<button class="mini" onclick="presetDC()">DirectorioCorrecto (carpeta por día)</button>
+</div>
+<small style="color:var(--tx2)">{ruta_relativa} es la subcarpeta de origen (también {ruta} o {path}). DirectorioCorrecto sustituye el prefijo de fecha previo, si lo hay. No escribas la extensión en la fórmula: se conserva la del original.</small>
+<div id="limpiezaNombre" class="grid2" style="margin:10px 0">
+<div><label for="x_renombrar-busca"><small>Limpieza regex: buscar en el nombre original</small></label><div style="display:flex;gap:6px"><input type="text" id="x_renombrar-busca" spellcheck="false" oninput="cambioNombre()"><button class="mini" onclick="abrirRegex('x_renombrar-busca')">Asistente…</button></div></div>
+<div><label for="x_renombrar-reemplaza"><small>Reemplazar por (grupos \1)</small></label><input type="text" id="x_renombrar-reemplaza" spellcheck="false" oninput="cambioNombre()"></div>
+</div>
+<div id="vistaNombre" style="margin-top:10px"><small>Vista previa de la fórmula (archivo de ejemplo; no simula colisiones ni filtros)</small><output id="nombreEjemplo" style="display:block;color:var(--ac);overflow-wrap:anywhere" aria-live="polite"></output></div>
+</div></div>
 <div class="card" id="cR" style="display:none"><h3>Receptor de móviles</h3><small>El móvil envía bajo demanda a este PC por WiFi. Se verifica SHA-256, nunca se pisa nada y el receptor nunca borra.</small>
 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0"><small>Clave (mín. 8 caracteres)</small><input type="password" id="x_clave" autocomplete="new-password" style="max-width:240px" oninput="av()"><small style="color:var(--tx2)">La misma que pones en la app. No se guarda ni se muestra.</small></div>
 <div id="rbanner" style="padding:8px 10px;border-radius:8px;margin-top:6px"></div></div>
@@ -46,8 +62,7 @@ input[type=text]{width:100%;font:inherit;color:var(--tx);background:#0f131b;bord
 <div><small>Solo estos nombres (máscaras: *.jpg;*.png)</small><input type="text" id="x_mascara-incluir" oninput="eq()"></div>
 <div><small>Nunca estos nombres (máscaras)</small><input type="text" id="x_mascara-excluir" oninput="eq()"></div>
 <div style="display:flex;gap:8px"><div><small>Tamaño mínimo (MB)</small><input type="text" id="x_tam-min" oninput="eq()"></div><div><small>Tamaño máximo (MB)</small><input type="text" id="x_tam-max" oninput="eq()"></div></div>
-<div><small>Renombrar: buscar (regex sobre el nombre nuevo)</small><div style="display:flex;gap:6px"><input type="text" id="x_renombrar-busca" oninput="eq()"><button class="mini" onclick="abrirRegex('x_renombrar-busca')">Asistente…</button></div></div>
-<div><small>Renombrar: reemplazar por (grupos \1)</small><input type="text" id="x_renombrar-reemplaza" oninput="eq()"></div></div></div>
+</div></div>
 <div class="card" id="cS"><h3>Sesiones</h3><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select id="ses" style="min-width:200px"></select><button class="mini" onclick="sesUsar()">Usar</button><button class="mini" onclick="sesGuardar()">Guardar la configuración actual…</button><button class="mini" onclick="sesBorrar()">Borrar</button></div><small style="color:var(--tx2)">Una sesión guarda carpetas y opciones (no guarda «mover»). El disco se reconoce aunque cambie de letra.</small></div>
 <div class="aviso" id="aviso"></div>
 <div class="card" id="cC" style="display:none"><h3>Consola · mismos comandos que organizador.exe</h3><div style="display:flex;gap:8px"><input type="text" id="linea" placeholder='copiar --origen "C:\fotos" --destino "D:\copia" --hash   (escribe ayuda)' style="font-family:Consolas,monospace" autocomplete="off" spellcheck="false"><button class="pri" onclick="ejecutarLinea()">Ejecutar</button></div>
@@ -70,7 +85,54 @@ input[type=text]{width:100%;font:inherit;color:var(--tx);background:#0f131b;bord
 <script>
 const T=new URLSearchParams(location.search).get('t')||sessionStorage.t;sessionStorage.t=T;history.replaceState(null,'','/');
 const api=(p,o={})=>fetch(p,{...o,headers:{'X-Token':T,'Content-Type':'application/json'}}).then(r=>r.json());
-let tab='copiar',O=[],D=[];const GU=()=>localStorage.setItem('carp_'+tab,JSON.stringify({O,D}));const CA=()=>{try{const g=JSON.parse(localStorage.getItem('carp_'+tab));O=g.O||[];D=g.D||[]}catch(e){O=[];D=[]}};
+const FORMULA_DC=document.getElementById('patron').value;
+const formas={copiar:{patron:FORMULA_DC,mejor:true},recibir:{patron:FORMULA_DC,clasico:false}};
+const textosOpciones={copiar:['x_excluir','x_mascara-incluir','x_mascara-excluir','x_tam-min','x_tam-max','x_renombrar-busca','x_renombrar-reemplaza'],recibir:[],duplicados:['x_umbral'],espejo:[],sincronizar:[],android:['x_serie','x_raiz','x_hilos','x_wifi']};
+const valoresIniciales=Object.fromEntries(Object.values(textosOpciones).flat().map(id=>[id,document.getElementById(id).value]));
+const estadoOpciones=document.getElementById('estadoOpciones');
+let tab='copiar',O=[],D=[],opciones={},guardando=Promise.resolve(),cargadas=false,saliendo=false;
+const pendientes=new Map(), grabadas=new Map();
+function mostrarErrorOpciones(msg){estadoOpciones.textContent=msg;estadoOpciones.hidden=!msg;}
+function instantaneaOpciones(){
+ const flags=Object.fromEntries((OPC[tab]||[]).map(([k])=>[k,f(k)]));
+ const textos=Object.fromEntries((textosOpciones[tab]||[]).map(id=>[id,document.getElementById(id).value]));
+ const r={O:[...O],D:[...D],flags,textos};if(formas[tab])r.patron=document.getElementById('patron').value;return r;
+}
+function enviarOpciones(){
+ guardando=guardando.then(async()=>{
+  for(const [t,body] of pendientes){
+   pendientes.delete(t);
+   if(grabadas.get(t)===body)continue;
+   try {const r=await api('/api/ultimas-opciones',{method:'POST',body,keepalive:true});if(!r.ok)throw Error(r.error);grabadas.set(t,body);}
+   catch(_){if(!pendientes.has(t))pendientes.set(t,body);mostrarErrorOpciones('No se pudieron guardar las últimas opciones.');return false;}
+  }
+  mostrarErrorOpciones('');return true;
+ });return guardando;
+}
+function guardarOpciones(){
+ if(!OPC[tab]||saliendo)return;
+ const estado=instantaneaOpciones();opciones[tab]=estado;
+ if(!cargadas)return;
+ const persistente={...estado,flags:Object.fromEntries(OPC[tab].filter(([k,_,__,p])=>!p||k==='papelera').map(([k])=>[k,estado.flags[k]]))};
+ const body=JSON.stringify({tab,estado:persistente});
+ if(pendientes.get(tab)===body||(!pendientes.has(tab)&&grabadas.get(tab)===body))return;
+ pendientes.set(tab,body);enviarOpciones();
+}
+const GU=guardarOpciones;
+function CA(){
+ const g=opciones[tab]||{};
+ const anterior=()=>{try{return JSON.parse(localStorage.getItem('carp_'+tab))||{}}catch(_){return {}}};
+ const caminos=(k)=>[...(Array.isArray(g[k])?g[k]:Array.isArray(anterior()[k])?anterior()[k]:[])];
+ O=caminos('O');D=caminos('D');
+ if(formas[tab])formas[tab].patron=typeof g.patron==='string'?g.patron:FORMULA_DC;
+ for(const id of textosOpciones[tab]||[])document.getElementById(id).value=g.textos?.[id]??valoresIniciales[id];
+}
+async function cargarOpciones(){
+ try{const r=await api('/api/ultimas-opciones');if(!r.ok)throw Error(r.error);opciones=r.pestanas;cargadas=true;mostrarErrorOpciones('');}
+ catch(_){mostrarErrorOpciones('No se pudieron cargar las últimas opciones. No se sobrescribirán en esta sesión.');}
+ draw();document.querySelector('main').inert=false;
+}
+for(const id of Object.keys(valoresIniciales))document.getElementById(id).addEventListener('input',guardarOpciones);
 let casa='.';api('/api/dir?path=').then(r=>{if(r.casa)casa=r.casa});let lado='O',cur='',job=null,desde=0,timer=null;
 const OPC={copiar:[['todo','Copiar todo tipo de archivos','Por defecto solo fotos'],['hash','Verificar por contenido (SHA-256)','Más lento, más seguro'],['fecha_mejor','Usar la mejor fecha de la foto (EXIF, luego nombre, luego modificación)','Para {año}, {mes}, {dia}, {fecha}. Fechas dudosas (antes de 1990 o futuras) van a sin_fecha/.'],['saltar_iguales','Saltar los que ya están con otro nombre','Mismo contenido en el destino'],['omitir','No renombrar si existe un fichero distinto','Por defecto se renombra, nunca se pisa'],['simular','Solo simular','No toca nada, cuenta lo que haría'],['mover','Mover: borrar del origen tras verificar','Solo borra si TODOS los destinos están verificados','peligro'],['informe','Generar informe (HTML y CSV)','Una fila por fichero; se guarda en tu carpeta personal'],['apagar','Apagar el equipo al terminar','Solo si no hubo errores; 60 s para cancelar','peligro']],
 recibir:[['nombre_fecha','Nombre = fecha de la foto (AAAAMMDD_HHMMSS)','Usa la fecha de modificación original que manda el móvil; si dos coinciden añade _1, _2. Sin fecha, conserva el nombre.'],['sin_clave','Escuchar SIN clave (solo WiFi de casa)','Decisión consciente: cualquier dispositivo de tu red podría enviar ficheros a este PC. Nunca viene marcada.','peligro']],
@@ -82,17 +144,19 @@ const SINTAX={copiar:'copiar',duplicados:'duplicados',espejo:'espejo',sincroniza
 function draw(){CA();if(tab=='consola')setTimeout(constructor,0);document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==tab));
  document.getElementById('tO').textContent=TITO[tab];const con=tab=='consola';document.getElementById('cA').style.display=tab=='android'?'':'none';document.getElementById('cR').style.display=tab=='recibir'?'':'none';document.getElementById('cD').style.display=(tab=='duplicados'||tab=='sincronizar'||con)?'none':'';document.getElementById('cO').style.display=(con||tab=='android'||tab=='recibir')?'none':'';document.getElementById('cOp').style.display=con?'none':'';document.getElementById('cC').style.display=con?'':'none';document.getElementById('go').style.display=con?'none':'';document.getElementById('prev').style.display=(tab=='espejo'||tab=='copiar'||tab=='sincronizar')?'':'none';document.getElementById('eq').style.display=con?'none':'';
  document.getElementById('pat').style.display=(tab=='copiar'||tab=='recibir')?'':'none';
- document.getElementById('opts').innerHTML=(OPC[tab]||[]).map(([k,t,s,p])=>`<label class="o ${p||''}"><input type="checkbox" id="f_${k}" ${(k=='simular'&&tab=='espejo')||k=='nombre_fecha'?'checked':''} onchange="av()"><div><span>${t}</span><small>${s}</small></div></label>`).join('');
- lista('O');lista('D');av();document.getElementById('grupos').innerHTML='';}
-function lista(w){setTimeout(eq,0);const a=w=='O'?O:D;document.getElementById('l'+w).innerHTML=a.map((p,i)=>`<div class="row"><div class="p" title="${p}">${p}</div><button class="mini" onclick="quitar('${w}',${i})">Quitar</button></div>`).join('')||'<div style="color:var(--tx2)">Ninguna todavía</div>'}
+ document.getElementById('opts').innerHTML=(OPC[tab]||[]).map(([k,t,s,p])=>`<label class="o ${p||''}"><input type="checkbox" id="f_${k}" ${(opciones[tab]?.flags?.[k]??((k=='simular'&&tab=='espejo')||(k=='fecha_mejor'&&tab=='copiar')))?'checked':''} onchange="av();actualizarVistaNombre();guardarOpciones()"><div><span>${t}</span><small>${s}</small></div></label>`).join('');
+ if(formas[tab])document.getElementById('patron').value=formas[tab].patron;
+ document.getElementById('limpiezaNombre').style.display=tab=='copiar'?'':'none';
+ lista('O');lista('D');av();actualizarVistaNombre();document.getElementById('grupos').innerHTML='';}
+function lista(w){setTimeout(eq,0);const a=w=='O'?O:D;document.getElementById('l'+w).innerHTML=a.map((p,i)=>`<div class="row"><div class="p" title="${esc(p).replace(/"/g,'&quot;')}">${esc(p)}</div><button class="mini" onclick="quitar('${w}',${i})">Quitar</button></div>`).join('')||'<div style="color:var(--tx2)">Ninguna todavía</div>'}
 function quitar(w,i){(w=='O'?O:D).splice(i,1);lista(w);GU()}
 const f=k=>{const e=document.getElementById('f_'+k);return !!e&&e.checked};
-function av(){eq();if(tab=='recibir'){const b=document.getElementById('rbanner'),k=document.getElementById('x_clave').value,sc=f('sin_clave');if(sc){b.style.background='#4a1d1d';b.textContent='⚠ ESCUCHARÁ SIN CLAVE: solo WiFi de casa. Cualquiera en tu red podría enviar ficheros.'}else if(k.length>=8){b.style.background='#16352a';b.textContent='🔒 Escuchará con clave.'}else{b.style.background='#33290f';b.textContent='Escribe una clave de 8 o más caracteres, o marca (a propósito) escuchar sin clave. No se escucha sin clave por defecto.'}}document.getElementById('cS').style.display=tab=='copiar'?'':'none';document.getElementById('cF').style.display=tab=='copiar'?'':'none';document.getElementById('cU').style.display=(tab=='duplicados'&&f('similares'))?'':'none';if(tab=='copiar')sesCargar();const a=document.getElementById('aviso');let m='';
+function av(){if(tab=='copiar')formas.copiar.mejor=f('fecha_mejor');if(tab=='recibir')formas.recibir.clasico=f('nombre_fecha');actualizarModoNombre();eq();if(tab=='recibir'){const b=document.getElementById('rbanner'),k=document.getElementById('x_clave').value,sc=f('sin_clave');if(sc){b.style.background='#4a1d1d';b.textContent='⚠ ESCUCHARÁ SIN CLAVE: solo WiFi de casa. Cualquiera en tu red podría enviar ficheros.'}else if(k.length>=8){b.style.background='#16352a';b.textContent='🔒 Escuchará con clave.'}else{b.style.background='#33290f';b.textContent='Escribe una clave de 8 o más caracteres, o marca (a propósito) escuchar sin clave. No se escucha sin clave por defecto.'}}document.getElementById('cS').style.display=tab=='copiar'?'':'none';document.getElementById('cF').style.display=tab=='copiar'?'':'none';document.getElementById('cU').style.display=(tab=='duplicados'&&f('similares'))?'':'none';if(tab=='copiar')sesCargar();const a=document.getElementById('aviso');let m='';
  if(tab=='copiar'&&f('mover')&&!f('simular'))m='⚠ Modo mover: se borrará cada fichero del origen, pero solo después de comprobar que la copia es idéntica en todos los destinos.';
  if(tab=='android'&&f('borrar_tras')&&!f('simular'))m='⚠ Se borrará cada fichero del móvil, pero solo después de verificar por SHA-256 que la copia en el PC es idéntica.';
  if(tab=='espejo'&&f('borrar_sobrantes')&&!f('simular'))m='⚠ Lo que sobre en el destino se moverá a una cuarentena (o a la papelera). Se omite si hubo errores o si el origen está vacío.';
  a.style.display=m?'block':'none';a.textContent=m}
-document.getElementById('tabs').onclick=e=>{if(e.target.dataset.t&&!job){tab=e.target.dataset.t;draw()}};
+document.getElementById('tabs').onclick=e=>{if(e.target.dataset.t&&!job&&!document.querySelector('main').inert){tab=e.target.dataset.t;draw()}};
 function elegir(w){lado=w;ir('')}
 function limpiaRuta(t){t=t.trim();if(t.length>1&&t[0]=='"'&&t[t.length-1]=='"')t=t.slice(1,-1);return t.trim()}
 async function irEscrita(){const v=limpiaRuta(document.getElementById('dp').value);if(!v){ir('');return}await ir(v)}
@@ -129,12 +193,12 @@ L().addEventListener('input',constructor);
 const q=p=>/\s/.test(p)?'"'+p+'"':p;
 function args(){const a=tab=='android'?['android','importar']:[tab];const F={similares:'--similares',apagar:'--apagar-al-terminar',informe:'',todo:'--todo',hash:'--hash',saltar_iguales:'--saltar-iguales',simular:'--simular',mover:'--mover',completo:'--completo',vacios:'--vacios',contenido:'--contenido',borrar_sobrantes:'--borrar-sobrantes',sin_verificar_hash:'--sin-verificar-hash',sin_clave:'--sin-clave',nombre_fecha:'--nombre-fecha',borrar_tras:'--borrar-tras-verificar',papelera:'--papelera'};
  if(tab=='android'||tab=='recibir'){D.forEach(p=>a.push('--destino',p))}else if(tab=='duplicados'||tab=='sincronizar')a.push(...O);else{O.forEach(p=>a.push('--origen',p));D.forEach(p=>a.push('--destino',p))}
- for(const [k] of OPC[tab]){if(f(k)){if(k=='fecha_mejor'){}else if(k=='omitir')a.push('--colision','omitir');else if(k=='informe')a.push('--informe',casa+(casa.includes('\\')?'\\':'/')+'Organizador_informe_'+new Date().toISOString().slice(0,19).replace(/[-:T]/g,''));else a.push(F[k])}}
+ for(const [k] of OPC[tab]){if(f(k)&&!(k=='nombre_fecha'&&usaPlantillaRecibir())){if(k=='fecha_mejor'){}else if(k=='omitir')a.push('--colision','omitir');else if(k=='informe')a.push('--informe',casa+(casa.includes('\\')?'\\':'/')+'Organizador_informe_'+new Date().toISOString().slice(0,19).replace(/[-:T]/g,''));else a.push(F[k])}}
  if(tab=='recibir'){const k=document.getElementById('x_clave').value;if(k&&!f('sin_clave'))a.push('--clave',k)}
  if(tab=='android'){const v=id=>document.getElementById(id).value.trim();if(v('x_serie'))a.push('--serie',v('x_serie'));if(v('x_raiz'))a.push('--raiz',v('x_raiz'));if(v('x_hilos'))a.push('--hilos',v('x_hilos'))}
  if(tab=='duplicados'&&f('similares')){const u=document.getElementById('x_umbral').value.trim();if(u!=='')a.push('--umbral',u)}
  if(tab=='copiar')for(const k of ['excluir','mascara-incluir','mascara-excluir','tam-min','tam-max','renombrar-busca','renombrar-reemplaza']){const v=document.getElementById('x_'+k).value.trim();if(v)a.push('--'+k,v)}
- const pt=document.getElementById('patron').value;if(tab=='copiar'&&pt&&pt!='{nombre_origen}')a.push('--patron',pt);if(tab=='recibir'&&pt&&pt!='{nombre_origen}'&&pt!='{fecha_hora}')a.push('--plantilla',pt);if(tab=='copiar'&&f('fecha_mejor'))a.push('--fecha-origen','mejor');return a}
+ const pt=document.getElementById('patron').value;if(tab=='copiar'&&pt&&pt!='{nombre_origen}')a.push('--patron',pt);if(tab=='recibir'&&usaPlantillaRecibir())a.push('--plantilla',pt);if(tab=='copiar'&&f('fecha_mejor'))a.push('--fecha-origen','mejor');return a}
 function eq(){const e=document.getElementById('eq');if(tab=='consola'){e.textContent='';return}const aa=args();const ic=aa.indexOf('--clave');if(ic>=0)aa[ic+1]='********';e.textContent='Equivale a:  organizador '+aa.map(q).join(' ')}
 async function sesCargar(){const r=await api('/api/sesiones');const e=document.getElementById('ses');if(!e)return;const v=e.value;e.innerHTML=(r.sesiones||[]).map(x=>`<option value="${esc(x.name)}">${esc(x.name)} (${x.origenes} orígenes, ${x.destinos} destinos)</option>`).join('')||'<option value="">Ninguna guardada</option>';if(v)e.value=v}
 function adbDisp(){if(!job)lanza({args:['android','dispositivos']},'$ organizador android dispositivos')}
@@ -148,7 +212,33 @@ function ejecutarLinea(){const l=document.getElementById('linea').value.trim();i
  if(/--(mover|borrar-sobrantes)/.test(l)&&!/--simular/.test(l)&&!confirm('Este comando puede BORRAR ficheros (mover o quitar sobrantes). ¿Ejecutarlo?'))return;
  lanza({linea:l},'$ '+l)}
 document.getElementById('linea').addEventListener('keydown',e=>{if(e.key=='Enter')ejecutarLinea();else if(e.key=='ArrowUp'&&hi>0){document.getElementById('linea').value=hist[--hi]}else if(e.key=='ArrowDown'&&hi<hist.length){document.getElementById('linea').value=hist[++hi]||''}});
-function presetDC(){document.getElementById('patron').value='{año}_{mes}_{dia}/{fecha}_{nombre_limpio}';const c=document.getElementById('f_fecha_mejor');if(c)c.checked=true;av()}
+function usaPlantillaRecibir(){const p=document.getElementById('patron').value;return p!==''&&p!=='{nombre_origen}'&&p!=='{fecha_hora}'}
+function actualizarModoNombre(){const c=document.getElementById('f_nombre_fecha');if(c)c.disabled=usaPlantillaRecibir();document.getElementById('presetOriginal').textContent=tab=='recibir'?'Espejo: conservar nombres y carpeta por móvil':'Nombre original'}
+function elegirPlantilla(p,clasico){document.getElementById('patron').value=p;const c=document.getElementById('f_nombre_fecha');if(c)c.checked=clasico;cambioNombre();av()}
+function presetDC(){const c=document.getElementById('f_fecha_mejor');if(c)c.checked=true;elegirPlantilla(FORMULA_DC,false)}
+const variablesNombre=['año','mes','dia','nombre_origen','secuencial','usuario','equipo','directorio','ruta_relativa','fecha','nombre_limpio'];
+for(const v of [...variablesNombre,'dispositivo']){
+ const b=document.createElement('button');b.className='mini';b.type='button';b.textContent='{'+v+'}';
+ if(v=='secuencial')b.id='vSec';if(v=='dispositivo')b.id='vDisp';
+ b.addEventListener('click',()=>{const el=document.getElementById('patron');el.setRangeText(b.textContent,el.selectionStart,el.selectionEnd,'end');el.focus();cambioNombre()});
+ document.getElementById('variables').appendChild(b);
+}
+function cambioNombre(){if(formas[tab])formas[tab].patron=document.getElementById('patron').value;actualizarModoNombre();eq();actualizarVistaNombre();guardarOpciones()}
+let timerNombre=null,revisionNombre=0;
+function actualizarVistaNombre(){
+ clearTimeout(timerNombre);const revision=++revisionNombre;
+ document.getElementById('vSec').hidden=tab=='recibir';document.getElementById('vDisp').hidden=tab!='recibir';
+ const visible=tab=='copiar'||(tab=='recibir'&&usaPlantillaRecibir());document.getElementById('vistaNombre').hidden=!visible;
+ if(!visible)return;
+ const p=document.getElementById('patron').value;const e=document.getElementById('nombreEjemplo');
+ if(tab=='recibir'&&/\{(?:secuencial|sequential)\}/.test(p)){e.textContent='Recibir no admite {secuencial}.';return}
+ const busca=tab=='copiar'?document.getElementById('x_renombrar-busca').value.trim():'';
+ const reemplaza=tab=='copiar'?document.getElementById('x_renombrar-reemplaza').value.trim():'';
+ timerNombre=setTimeout(async()=>{try{
+  const r=await api('/api/nombre',{method:'POST',body:JSON.stringify({patron:tab=='recibir'?p.replaceAll('{dispositivo}','Móvil de ejemplo').replaceAll('{device}','Móvil de ejemplo'):p,busca,reemplaza})});
+  if(revision==revisionNombre)e.textContent=r.error?'Regex o fórmula: '+r.error:r.entrada+' → '+r.salida;
+ }catch(_){if(revision==revisionNombre)e.textContent='No se pudo mostrar la vista previa.'}},120);
+}
 function vistaPrevia(){if(job)return;const a=args();if(!a.includes('--simular'))a.push('--simular');lanza({args:a},'VISTA PREVIA (no se ha tocado nada):')}
 async function iniciar(){if(job)return;
  if(tab=='recibir'){const k=document.getElementById('x_clave').value;if(!D.length){alert('Elige la carpeta donde se guardarán las copias.');return}
@@ -171,7 +261,9 @@ let t0=0;async function sondear(){const r=await api('/api/job?desde='+desde);con
   const e=document.getElementById('res');e.className=r.errores?'err':'ok';e.textContent=(r.errores?'⚠ ':'✅ ')+r.resumen;
   if(r.grupos&&tab=='duplicados')mostrarGrupos(r.grupos);else if(r.borrado)document.getElementById('grupos').innerHTML=''}}
 function cancelar(){api('/api/cancel',{method:'POST',body:'{}'});document.getElementById('stop').disabled=true}
-function salir(){if(confirm('¿Cerrar el Organizador?'))api('/api/salir',{method:'POST',body:'{}'}).catch(()=>{}).finally(()=>document.body.innerHTML='<p style="padding:40px">Organizador cerrado. Ya puedes cerrar esta pestaña.</p>')}
+async function salir(){if(!confirm('¿Cerrar el Organizador?'))return;saliendo=true;document.querySelector('main').inert=true;
+ if(!(cargadas?await enviarOpciones():true)&&!confirm('No se pudieron guardar las últimas opciones. ¿Cerrar de todos modos?')){saliendo=false;document.querySelector('main').inert=false;return}
+ api('/api/salir',{method:'POST',body:'{}'}).catch(()=>{}).finally(()=>document.body.innerHTML='<p style="padding:40px">Organizador cerrado. Ya puedes cerrar esta pestaña.</p>')}
 let GR=[];const esc=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;');
 const fmtF=t=>t?new Date(t*1000).toLocaleString():'';const mb=b=>(b/1048576).toFixed(2)+' MB';
 function mostrarGrupos(g){GR=g.map(x=>({size:x.size,similar:!!x.similar,umbral:x.umbral,files:x.files.map(f=>({...f,keep:true}))}));pintaGrupos()}
@@ -201,7 +293,7 @@ async function borrarMarcados(){if(job)return;const [n,b]=totales();if(!n)return
 const BLQ={'Empieza por':v=>'^'+rxEsc(v),'Termina en':v=>rxEsc(v)+'$','Contiene':v=>rxEsc(v),'No contiene':v=>'^(?!.*'+rxEsc(v)+')','Extensión':v=>'(?:^|\\.)'+rxEsc(v.replace(/^\./,''))+'$','Número al final':()=>'\\d+$','Fecha YYYYMMDD':()=>'\\d{8}','Cualquier cosa':()=>'.*'};
 const rxEsc=s=>s.replace(/[.*+?^${}()|[\]\\\/]/g,'\\$&');
 let rxDestino='';
-function abrirRegex(id){rxDestino=id;document.getElementById('rx').value=document.getElementById(id).value;
+function abrirRegex(id){rxDestino=id;document.getElementById('rx').value=document.getElementById(id).value;const c=document.getElementById('rxc');c.disabled=id=='x_renombrar-busca';if(c.disabled)c.value='nombre_archivo';
  document.getElementById('rxb').innerHTML=Object.keys(BLQ).map(k=>`<button class="mini" onclick="rxBloque('${k}')">${k}</button>`).join(' ');
  document.getElementById('rdlg').style.display='flex';rxPrev()}
 function rxBloque(k){const b=BLQ[k](document.getElementById('rxv').value);const e=document.getElementById('rx');const m=document.getElementById('rxm').value;const a=e.value;
@@ -211,7 +303,7 @@ let rxT=null;function rxPrev(){clearTimeout(rxT);rxT=setTimeout(async()=>{const 
  e.style.color='#5ad07a';e.textContent='✅ válida';
  document.getElementById('rxr').innerHTML=(r.filas||[]).map(f=>`<div style="color:${f.coincide?'#5ad07a':'#9aa4b2'}">${f.coincide?'✅':'—'} ${esc(f.nombre)} <small style="color:#667">[${esc(f.valor)}]</small></div>`).join('')||'<div style="color:#667">Añade carpetas de origen para ver la vista previa con tus ficheros.</div>';
  document.getElementById('rxs').textContent=O.length?`${r.coinciden} de ${r.total} ficheros coinciden`:''},150)}
-function rxAplicar(){document.getElementById(rxDestino).value=document.getElementById('rx').value;document.getElementById('rdlg').style.display='none';eq()}
+function rxAplicar(){const expr=document.getElementById('rx').value;document.getElementById(rxDestino).value=rxDestino=='x_renombrar-busca'&&expr&&document.getElementById('rxi').checked&&!expr.startsWith('(?i)')?'(?i)'+expr:expr;document.getElementById('rdlg').style.display='none';cambioNombre()}
 
-draw();
+cargarOpciones();
 </script></body></html>

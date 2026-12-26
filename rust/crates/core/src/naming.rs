@@ -1,6 +1,6 @@
 //! Patrón de renombrado dinámico (equivale a SyncEngine.resolver_nombre_dinamico).
 use chrono::{DateTime, Local};
-use regex::Regex;
+use fancy_regex::Regex;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -88,7 +88,16 @@ pub struct DatosNombre {
     pub ruta_rel: String,
 }
 
-pub const TOKENS_FECHA: [&str; 11] = ["{año}", "{mes}", "{dia}", "{fecha}", "{fecha_fichero}", "{year}", "{month}", "{day}", "{file_date}", "{date}", "{nombre_limpio}"];
+/// Fórmula original de DirectorioCorrecto. En este preset se limpia cualquier prefijo previo.
+pub const PATRON_DIRECTORIO_CORRECTO: &str = "{año}_{mes}_{dia}/{año}-{mes}-{dia}-{nombre_origen}";
+pub fn patron_compatible(patron: &str) -> &str {
+    match patron {
+        PATRON_DIRECTORIO_CORRECTO | "{ano}_{mes}_{dia}/{ano}-{mes}-{dia}-{nombre_origen}" => "{año}_{mes}_{dia}/{año}-{mes}-{dia}-{nombre_limpio}",
+        _ => patron,
+    }
+}
+
+pub const TOKENS_FECHA: [&str; 12] = ["{año}", "{ano}", "{mes}", "{dia}", "{fecha}", "{fecha_fichero}", "{year}", "{month}", "{day}", "{file_date}", "{date}", "{nombre_limpio}"];
 /// ¿La plantilla depende de la fecha de referencia? (si no, no hace falta "sin fecha")
 pub fn usa_fecha(patron: &str) -> bool { TOKENS_FECHA.iter().any(|t| patron.contains(t)) }
 
@@ -121,7 +130,9 @@ pub fn expandir(patron: &str, d: &DatosNombre, secuencial: usize, regex_busca: &
     let mut nombre_base = d.stem.clone();
     if !regex_busca.is_empty() {
         if let Ok(re) = Regex::new(regex_busca) {
-            nombre_base = re.replace_all(&nombre_base, reemplazo_python_a_rust(regex_reemplaza).as_str()).to_string();
+            if let Ok(limpio) = re.try_replacen(&nombre_base, 0, reemplazo_python_a_rust(regex_reemplaza).as_str()) {
+                nombre_base = limpio.into_owned();
+            }
         }
     }
     let limpio = crate::fechas::sin_prefijo_fecha(&nombre_base).unwrap_or(&nombre_base).to_string();
@@ -138,6 +149,7 @@ pub fn expandir(patron: &str, d: &DatosNombre, secuencial: usize, regex_busca: &
         ("{date}", fr("%Y-%m-%d")),
         ("{nombre_limpio}", limpio),
         ("{año}", fr("%Y")),
+        ("{ano}", fr("%Y")),
         ("{mes}", fr("%m")),
         ("{dia}", fr("%d")),
         ("{fecha_actual}", fmt(&f_actual, "%Y_%m_%d")),
@@ -157,9 +169,10 @@ pub fn expandir(patron: &str, d: &DatosNombre, secuencial: usize, regex_busca: &
         ("{hora_fichero}", fmt(&f_mtime, "%H%M%S")),
         ("{file_time}", fmt(&f_mtime, "%H%M%S")),
         ("{ruta}", normalizar_ruta(ruta_rel)),
+        ("{ruta_relativa}", normalizar_ruta(ruta_rel)),
         ("{path}", normalizar_ruta(ruta_rel)),
     ];
-    let mut r = patron.to_string();
+    let mut r = patron_compatible(patron).to_string();
     for (t, v) in tokens {
         r = r.replace(t, &v);
     }
@@ -176,9 +189,31 @@ pub fn expandir(patron: &str, d: &DatosNombre, secuencial: usize, regex_busca: &
     limpio.trim().to_string()
 }
 
+/// Ensayo de la fórmula con datos ficticios, sin consultar carpetas ni destinos.
+pub fn ejemplo_plantilla(patron: &str, busca: &str, reemplaza: &str) -> Result<(String, String), String> {
+    if !busca.is_empty() { crate::regex_wizard::compilar(busca, false)?; }
+    let muestra = "PXL_20240829_145800712_MP";
+    let d = DatosNombre {
+        stem: muestra.into(),
+        mtime: 1_724_943_480,
+        fecha_ref: chrono::NaiveDate::from_ymd_opt(2024, 8, 29),
+        dir: "Camera".into(),
+        ruta_rel: "DCIM/Camera".into(),
+    };
+    let patron = if patron.is_empty() { "{nombre_origen}" } else { patron };
+    Ok((format!("{muestra}.jpg"), format!("{}.jpg", expandir(patron, &d, 1, busca, reemplaza))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ejemplo_del_editor_usa_alias_y_regex_real() {
+        let (_, r) = ejemplo_plantilla("{ruta_relativa}/{ano}_{nombre_origen}", "(?<=PXL_)20240829_", "").unwrap();
+        assert_eq!(r, "DCIM/Camera/2024_PXL_145800712_MP.jpg");
+        assert!(ejemplo_plantilla("{nombre_origen}", "[", "").is_err());
+    }
 
     #[test]
     fn reemplazo() {

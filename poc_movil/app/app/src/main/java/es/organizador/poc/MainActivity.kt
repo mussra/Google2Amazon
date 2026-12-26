@@ -2,29 +2,41 @@ package es.organizador.poc
 
 import android.app.Activity
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
+import android.text.TextUtils
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.*
 import java.io.File
 
 class MainActivity : Activity() {
-    private lateinit var log: TextView
     private lateinit var bar: ProgressBar
     private lateinit var boton: Button
     private lateinit var estado: TextView
-    private lateinit var scrollLog: ScrollView
     private var up: Uploader? = null
-    private val registro = SpannableStringBuilder()
+    private val registro = RegistroActividad()
+    private lateinit var ultimaActividad: TextView
+    private lateinit var verErrores: Button
+    private lateinit var exportarActividad: Button
+    private var listaActividad: ListView? = null
+    private var adaptador: AdaptadorActividad? = null
+    private var soloErrores = false
+    private var desplazando = false
+    private var claveRegistro = ""
+    private var exportandoActividad = false
+    private val archivoExportacion get() = File(cacheDir, "actividad-pendiente.txt")
+    private val ui = Handler(Looper.getMainLooper())
+    private var redibujoPendiente = false
+    private val redibujo = Runnable { redibujoPendiente = false; refrescarRegistro() }
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
@@ -52,6 +64,14 @@ class MainActivity : Activity() {
         val cx = Ui.tarjeta(c, "Conexión")
         estado = Ui.texto(c, "Sin conexión configurada", 14f, Ui.TEXTO2).apply { setPadding(0, Ui.dp(c, 8), 0, 0) }
         cx.addView(estado)
+        // Junto al contador, sin tener que bajar a Actividad. En reposo conserva su espacio.
+        bar = Ui.barra(c).apply {
+            visibility = android.view.View.INVISIBLE
+            contentDescription = "Progreso de archivos"
+        }
+        cx.addView(bar, LinearLayout.LayoutParams(-1, Ui.dp(c, 14)).apply { topMargin = Ui.dp(c, 6) })
+        val detenerArriba = Ui.botonSecundario(c, "Detener copia").apply { visibility = View.GONE }
+        cx.addView(detenerArriba)
         val buscar = Ui.botonSecundario(c, "Buscar PC en la red")
         cx.addView(buscar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(c, 12) })
         val ayuda = Ui.texto(c, "Comprueba que el receptor está abierto en el PC y que el móvil está en el mismo WiFi (no en la red de invitados). " +
@@ -124,7 +144,7 @@ class MainActivity : Activity() {
                 }
                 .setNegativeButton("Cerrar", null).show()
         }
-        qc.addView(Ui.texto(c, "Marca las carpetas del móvil que quieres enviar:", 13f, Ui.TEXTO2).apply { setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 4)) })
+        qc.addView(Ui.texto(c, "Marca las carpetas del móvil que quieres enviar. Las subcarpetas ocultas se omiten.", 13f, Ui.TEXTO2).apply { setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 4)) })
         qc.addView(zonaAtajos)
         val explorarBtn = Ui.botonSecundario(c, "Explorar otras carpetas…")
         qc.addView(explorarBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(c, 8) })
@@ -166,26 +186,35 @@ class MainActivity : Activity() {
             if (falta.isEmpty()) Ui.estiloPrimarioNormal(boton, c)
             else { boton.setTextColor(Ui.DESHAB_TX); boton.background = Ui.forma(c, Ui.DESHAB_BG, null, 14) }
         }
-        val vigila = object : android.text.TextWatcher {
-            override fun afterTextChanged(e: android.text.Editable?) = validar()
-            override fun beforeTextChanged(a: CharSequence?, b: Int, c2: Int, d: Int) {}
-            override fun onTextChanged(a: CharSequence?, b: Int, c2: Int, d: Int) {}
+        for ((campo, clave) in listOf(host to "host", token to "token", disp to "disp", carpeta to "carpeta")) {
+            campo.addTextChangedListener(object : android.text.TextWatcher {
+                override fun afterTextChanged(e: android.text.Editable?) {
+                    p.edit().putString(clave, e.toString()).apply()
+                    validar()
+                }
+                override fun beforeTextChanged(a: CharSequence?, b: Int, c2: Int, d: Int) {}
+                override fun onTextChanged(a: CharSequence?, b: Int, c2: Int, d: Int) {}
+            })
         }
-        host.addTextChangedListener(vigila); token.addTextChangedListener(vigila); carpeta.addTextChangedListener(vigila)
         alCambiar = { validar() }
         validar()
-        bar = Ui.barra(c).apply { visibility = android.view.View.INVISIBLE }
-        col.addView(bar, LinearLayout.LayoutParams(-1, Ui.dp(c, 8)).apply { topMargin = Ui.dp(c, 12) })
 
-        // --- Actividad ---
+        // El registro completo se abre en una lista propia, sin ScrollViews anidados.
         val ac = Ui.tarjeta(c, "Actividad")
-        log = TextView(this).apply {
-            textSize = 12f; typeface = Typeface.MONOSPACE; setTextColor(Ui.TEXTO2); setTextIsSelectable(true)
-            setPadding(0, Ui.dp(c, 8), 0, 0)
+        ultimaActividad = Ui.texto(c, "Todavía no hay actividad", 13f, Ui.TEXTO2).apply {
+            setSingleLine(); ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 4))
         }
-        scrollLog = ScrollView(this)
-        scrollLog.addView(log)
-        ac.addView(scrollLog, LinearLayout.LayoutParams(-1, Ui.dp(c, 220)))
+        ac.addView(ultimaActividad, LinearLayout.LayoutParams(-1, -2))
+        val ver = Ui.botonSecundario(c, "Ver registro")
+        verErrores = Ui.botonSecundario(c, "Solo errores (0)")
+        exportarActividad = Ui.botonSecundario(c, "Exportar registro (.txt)").apply { isEnabled = false }
+        for (b in listOf(ver, verErrores, exportarActividad)) {
+            ac.addView(b, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(c, 6) })
+        }
+        ver.setOnClickListener { abrirRegistro(false) }
+        verErrores.setOnClickListener { abrirRegistro(true) }
+        exportarActividad.setOnClickListener { guardarRegistro() }
         col.addView(ac)
 
         // --- Diagnóstico (no estorba al flujo principal: va al final) ---
@@ -200,7 +229,7 @@ class MainActivity : Activity() {
 
         if (host.text.isNotBlank()) estado.text = "Último PC: ${host.text}"
         buscar.setOnClickListener { buscarPc(host, buscar, enlaceAyuda) }
-        if (host.text.isBlank()) buscarPc(host, buscar, enlaceAyuda)
+        if (host.text.isBlank() && !p.contains("host")) buscarPc(host, buscar, enlaceAyuda)
 
         probar.setOnClickListener {
             if (up != null) { escribir("⚠ Espera a que termine la copia en curso."); return@setOnClickListener }
@@ -216,14 +245,14 @@ class MainActivity : Activity() {
             up = Uploader(base, tk, nombre, { }, { _, _ -> })
             Ui.deshabilitar(probar, this, true); probar.text = "Probando..."
             boton.isEnabled = false; Ui.estiloPrimarioNormal(boton, c); boton.setTextColor(Ui.DESHAB_TX); boton.background = Ui.forma(c, Ui.DESHAB_BG, null, 14)
-            escribir("— Prueba del sistema —")
-            bar.progress = 0; bar.visibility = android.view.View.VISIBLE
+            nuevaActividad("— Prueba del sistema —", tk)
+            iniciarProgreso("Preparando prueba…")
             Thread {
                 var inf: Prueba.Informe? = null
                 try {
                     if (!up!!.ping()) escribir("❌ El receptor no responde o la clave no coincide (si el receptor tiene clave, escríbela; si no, déjala vacía).")
                     else inf = Prueba.ejecutar(base, tk, nombre, dir, { escribir(it) },
-                        { a, b -> runOnUiThread { bar.max = b; bar.progress = a; estado.text = "Prueba: $a de $b" } })
+                        { a, b -> actualizarProgreso("Prueba:", a, b) })
                 } catch (e: Exception) { escribir("❌ ${e.javaClass.simpleName}: ${e.message}") }
                 if (inf != null) {
                     if (inf.ok) {
@@ -236,39 +265,81 @@ class MainActivity : Activity() {
                 }
                 runOnUiThread {
                     up = null; Ui.deshabilitar(probar, this, false); probar.text = "Probar con datos de ejemplo"; validar()
+                    bar.visibility = android.view.View.INVISIBLE
                     estado.text = when { inf == null -> "Prueba no completada"; inf.ok -> "Prueba correcta"; else -> "Prueba fallida" }
                     estado.setTextColor(if (inf?.ok == true) Ui.OK else Ui.ERROR)
                 }
             }.start()
         }
 
+        fun pedirDetener() {
+            val u = up ?: return
+            if (u.cancelado) return
+            u.detener()
+            estado.text = "Deteniendo la copia…"
+            estado.setTextColor(Ui.AVISO)
+            boton.text = "Deteniendo…"
+            boton.isEnabled = false
+            detenerArriba.isEnabled = false
+            escribir("Deteniendo la copia…")
+        }
+        detenerArriba.setOnClickListener { pedirDetener() }
         boton.setOnClickListener {
-            if (up != null) { up?.cancelado = true; return@setOnClickListener }
+            if (up != null) { pedirDetener(); return@setOnClickListener }
             if (!permiso()) return@setOnClickListener
-            p.edit().putString("host", host.text.toString()).putString("token", token.text.toString())
-                .putString("disp", disp.text.toString()).putString("carpeta", carpeta.text.toString()).apply()
             val destinos: List<File> = if (seleccion.isNotEmpty()) Carpetas.sinSolapes(seleccion) else listOf(File(carpeta.text.toString().trim()))
             val faltan = destinos.filter { !it.isDirectory }
             if (faltan.isNotEmpty()) { faltan.forEach { escribir("❌ La carpeta no existe: ${it.path}") }; return@setOnClickListener }
-            val u = Uploader("http://" + host.text.toString().trim(), token.text.toString().trim(),
+            val tk = token.text.toString().trim()
+            val u = Uploader("http://" + host.text.toString().trim(), tk,
                 disp.text.toString().trim().ifEmpty { Build.MODEL }, { escribir(it) },
-                { a, b -> runOnUiThread { bar.max = b; bar.progress = a; estado.text = "Copiando $a de $b" } })
+                { a, b -> actualizarProgreso("Copiando", a, b) })
             up = u
             boton.text = "Detener"; Ui.estiloPrimarioDetener(boton, c)
-            bar.progress = 0; bar.visibility = android.view.View.VISIBLE
+            detenerArriba.visibility = View.VISIBLE
+            detenerArriba.isEnabled = true
+            nuevaActividad("— Nueva copia —", tk)
+            iniciarProgreso("Preparando copia…")
             Thread {
+                var interrumpida = false
                 try {
-                    if (!u.ping()) escribir("❌ El receptor no responde o la clave no coincide (si el receptor tiene clave, escríbela; si no, déjala vacía).")
-                    else if (seleccion.isNotEmpty()) u.ejecutarVarias(destinos.map { it to Carpetas.prefijo(almacen, it) })
+                    if (!u.ping()) {
+                        interrumpida = true
+                        escribir("❌ El receptor no responde o la clave no coincide (si el receptor tiene clave, escríbela; si no, déjala vacía).")
+                    } else if (seleccion.isNotEmpty()) u.ejecutarVarias(destinos.map { it to Carpetas.prefijo(almacen, it) })
                     else u.ejecutar(destinos[0])
-                } catch (e: Exception) { escribir("❌ ${e.javaClass.simpleName}: ${e.message}") }
+                } catch (_: Uploader.CopiaCancelada) {
+                    // Es una salida voluntaria; no contar el intento interrumpido como error.
+                } catch (e: Exception) {
+                    interrumpida = true
+                    escribir("❌ ${e.javaClass.simpleName}: ${e.message}")
+                }
                 runOnUiThread {
                     up = null; boton.text = "Copiar ahora"; validar()
-                    estado.text = "Terminado: ${u.enviados} enviados, ${u.iguales} ya estaban, ${u.errores} errores"
-                    estado.setTextColor(if (u.errores == 0) Ui.OK else Ui.AVISO)
+                    detenerArriba.visibility = View.GONE
+                    bar.visibility = View.INVISIBLE
+                    val fin = when { u.cancelado -> "Cancelado"; interrumpida -> "Copia interrumpida"; else -> "Terminado" }
+                    val resumen = "$fin: ${u.enviados} enviados, ${u.iguales} ya estaban, ${u.errores} errores de archivo"
+                    estado.text = resumen
+                    estado.setTextColor(if (!interrumpida && !u.cancelado && u.errores == 0) Ui.OK else Ui.AVISO)
+                    escribir(resumen)
                 }
             }.start()
         }
+    }
+
+    private fun iniciarProgreso(mensaje: String) {
+        estado.setTextColor(Ui.OK)
+        estado.text = mensaje
+        bar.progress = 0
+        bar.visibility = android.view.View.VISIBLE
+    }
+
+    private fun actualizarProgreso(prefijo: String, hechos: Int, total: Int) = runOnUiThread {
+        if (up?.cancelado == true) return@runOnUiThread
+        if (bar.max != total) bar.max = total
+        bar.progress = hechos
+        estado.text = "$prefijo $hechos de $total"
     }
 
     /** Directed broadcast de la subred WiFi (algunas redes descartan 255.255.255.255). */
@@ -322,19 +393,151 @@ class MainActivity : Activity() {
         return true
     }
 
-    private fun escribir(t: String) = runOnUiThread {
-        val color = when {
-            t.startsWith("✅") -> Ui.OK
-            t.startsWith("❌") -> Ui.ERROR
-            t.startsWith("⚠") -> Ui.AVISO
-            t.startsWith("⏭") -> Ui.TEXTO2
-            else -> Ui.TEXTO
+    private inner class AdaptadorActividad : BaseAdapter() {
+        private var n = 0
+        fun carga() { n = registro.cantidad(soloErrores); notifyDataSetChanged() }
+        override fun getCount(): Int = n
+        override fun getItem(position: Int): String = registro.linea(position, soloErrores)
+        override fun getItemId(position: Int): Long = position.toLong()
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            val t = (convertView as? TextView) ?: Ui.texto(this@MainActivity, "", 13f, Ui.TEXTO).apply {
+                typeface = Typeface.MONOSPACE
+                setPadding(0, Ui.dp(this@MainActivity, 4), 0, Ui.dp(this@MainActivity, 4))
+            }
+            val linea = getItem(position)
+            t.text = linea
+            t.setTextColor(when {
+                linea.startsWith("❌") -> Ui.ERROR
+                linea.startsWith("⚠") -> Ui.AVISO
+                linea.startsWith("✅") -> Ui.OK
+                linea.startsWith("⏭") -> Ui.TEXTO2
+                else -> Ui.TEXTO
+            })
+            return t
         }
-        val ini = registro.length
-        registro.append(t).append('\n')
-        registro.setSpan(ForegroundColorSpan(color), ini, registro.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        if (registro.length > 60000) registro.delete(0, registro.length - 40000)
-        log.text = registro
-        scrollLog.post { scrollLog.fullScroll(android.view.View.FOCUS_DOWN) }
+    }
+
+    private fun abrirRegistro(errores: Boolean) {
+        soloErrores = errores
+        desplazando = false
+        val error = CheckBox(this).apply {
+            text = "Solo errores"; setTextColor(Ui.TEXTO); isChecked = errores
+        }
+        val vacio = Ui.texto(this, "", 13f, Ui.TEXTO2)
+        val lista = ListView(this).apply { isVerticalScrollBarEnabled = true; isScrollbarFadingEnabled = false }
+        val datos = AdaptadorActividad()
+        listaActividad = lista; adaptador = datos; lista.adapter = datos
+        lista.setOnScrollListener(object : AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(view: AbsListView, state: Int) {
+                desplazando = state != AbsListView.OnScrollListener.SCROLL_STATE_IDLE
+            }
+            override fun onScroll(view: AbsListView, first: Int, visible: Int, total: Int) = Unit
+        })
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = Ui.dp(this@MainActivity, 16)
+            setPadding(p, 0, p, p)
+            addView(error); addView(vacio)
+            addView(lista, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        fun cargarFiltro() {
+            vacio.text = if (soloErrores) "Fallos detectados en el registro" else "Desliza para consultar líneas anteriores"
+            datos.carga(); lista.setSelection(if (soloErrores) 0 else (datos.count - 1).coerceAtLeast(0))
+        }
+        error.setOnCheckedChangeListener { _, marcado -> soloErrores = marcado; cargarFiltro() }
+        cargarFiltro()
+        android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Registro de actividad").setView(panel).setPositiveButton("Cerrar", null)
+            .show().apply {
+                window?.setLayout(-1, (resources.displayMetrics.heightPixels * 0.80).toInt())
+                setOnDismissListener { adaptador = null; listaActividad = null }
+            }
+    }
+
+    private fun nuevaActividad(t: String, clave: String) {
+        claveRegistro = clave
+        registro.limpiar()
+        adaptador?.carga()
+        escribir(t)
+    }
+
+    private fun escribir(t: String) = runOnUiThread {
+        registro.agregar(if (claveRegistro.isEmpty()) t else t.replace(claveRegistro, "[clave oculta]"))
+        if (!redibujoPendiente) {
+            redibujoPendiente = true
+            ui.postDelayed(redibujo, 160)
+        }
+    }
+
+    private fun refrescarRegistro() {
+        ultimaActividad.text = registro.ultima().ifEmpty { "Todavía no hay actividad" }
+        verErrores.text = "Solo errores (${registro.cantidad(true)})"
+        exportarActividad.isEnabled = !exportandoActividad && registro.cantidad(false) > 0
+        val lista = listaActividad ?: return
+        val datos = adaptador ?: return
+        val seguir = !desplazando && !lista.canScrollVertically(1) && (!soloErrores || datos.count == 0)
+        if (datos.count != registro.cantidad(soloErrores)) {
+            datos.carga()
+            if (seguir && datos.count > 0) lista.setSelection(datos.count - 1)
+        }
+    }
+
+    private fun guardarRegistro() {
+        if (registro.cantidad(false) == 0) return
+        val instantanea = registro.instantanea()
+        exportarActividad.isEnabled = false
+        exportandoActividad = true
+        Thread {
+            val archivo = archivoExportacion
+            val escrita = runCatching {
+                archivo.bufferedWriter(Charsets.UTF_8).use { w -> instantanea.forEach { w.write(it); w.newLine() } }
+            }.isSuccess
+            runOnUiThread {
+                @Suppress("DEPRECATION")
+                val selector = escrita && runCatching {
+                    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TITLE, "CopiaPOC-actividad.txt")
+                    }, 21)
+                }.isSuccess
+                if (!selector) {
+                    archivo.delete()
+                    finExportacion(false)
+                }
+            }
+        }.start()
+    }
+
+    @Deprecated("API de resultados sin dependencia externa")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 21) return
+        val archivo = archivoExportacion
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) {
+            archivo.delete()
+            exportandoActividad = false
+            refrescarRegistro()
+            return
+        }
+        exportandoActividad = true
+        refrescarRegistro()
+        Thread {
+            val ok = runCatching {
+                archivo.inputStream().use { origen ->
+                    val destino = contentResolver.openOutputStream(uri, "wt") ?: error("No se pudo abrir el archivo")
+                    destino.use { origen.copyTo(it) }
+                }
+            }.isSuccess
+            archivo.delete()
+            runOnUiThread { finExportacion(ok) }
+        }.start()
+    }
+
+    private fun finExportacion(ok: Boolean) {
+        exportandoActividad = false
+        refrescarRegistro()
+        Toast.makeText(this, if (ok) "Registro exportado" else "No se pudo exportar el registro", Toast.LENGTH_LONG).show()
     }
 }

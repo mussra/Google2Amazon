@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.InputType
 import android.util.TypedValue
@@ -105,7 +107,14 @@ object Ui {
     fun hueco(c: Context, alto: Int) = View(c).apply { layoutParams = ViewGroup.LayoutParams(1, dp(c, alto)) }
 
     fun barra(c: Context) = ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal).apply {
-        progressTintList = ColorStateList.valueOf(ACENTO)
-        progressBackgroundTintList = ColorStateList.valueOf(BORDE)
+        // El drawable nativo puede dibujar una línea fina aunque la vista sea alta.
+        // Estas capas ocupan el alto completo y distinguen avance y fondo.
+        progressDrawable = LayerDrawable(arrayOf(
+            forma(c, Color.parseColor("#424C60"), null, 7),
+            ClipDrawable(forma(c, ACENTO, null, 7), Gravity.START, ClipDrawable.HORIZONTAL),
+        )).apply {
+            setId(0, android.R.id.background)
+            setId(1, android.R.id.progress)
+        }
     }
 }

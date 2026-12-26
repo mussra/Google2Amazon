@@ -32,8 +32,18 @@ object Carpetas {
     /** Quita duplicados y las carpetas contenidas en otra ya marcada (si no, se enviarían dos veces). */
     fun sinSolapes(lista: List<File>): List<File> {
         val c = lista.map { try { it.canonicalFile } catch (e: Exception) { it } }.distinct()
-        return c.filter { a -> c.none { b -> b != a && a.path.startsWith(b.path + File.separator) } }
+        return c.filter { a -> c.none { b ->
+            b != a && a.path.startsWith(b.path + File.separator) &&
+                a.relativeTo(b).invariantSeparatorsPath.split('/').none { it.startsWith(".") }
+        } }
     }
+
+    /** La raíz elegida se respeta, pero no se recorren subcarpetas ocultas por defecto. */
+    fun archivosCopia(raiz: File, comprobarCancelacion: () -> Unit, omitir: (File) -> Unit): Sequence<File> =
+        raiz.walkTopDown().onEnter { d ->
+            comprobarCancelacion()
+            (d == raiz || !d.name.startsWith(".")).also { if (!it) omitir(d) }
+        }.filter { comprobarCancelacion(); it.isFile && !it.name.endsWith(".part") }
 
     fun subcarpetas(dir: File): List<File> =
         (dir.listFiles() ?: emptyArray()).filter { it.isDirectory && !it.name.startsWith(".") }.sortedBy { it.name.lowercase() }

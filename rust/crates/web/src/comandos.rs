@@ -171,8 +171,61 @@ fn logger(sal: &Salida) -> impl Fn() -> LogFn {
     move || { let s = sal.clone(); Box::new(move |m, n| s(m, n == Nivel::Error)) }
 }
 
+/// Unidades que toca un comando, con el papel de cada ruta. La usa también la interfaz para enseñar
+/// el espacio libre antes de empezar y mientras avanza.
+pub fn rutas_para_espacio(args: &[String]) -> Vec<(String, String)> {
+    let Ok(a) = parse(args) else { return vec![] };
+    let mut v: Vec<(String, String)> = vec![];
+    {
+        let mut meter = |rol: &str, rutas: &[String]| {
+            for p in rutas {
+                let p = p.trim();
+                if !p.is_empty() {
+                    v.push((rol.to_string(), p.to_string()));
+                }
+            }
+        };
+        match a.cmd.as_str() {
+            "copiar" | "espejo" => {
+                meter("origen", &a.origen);
+                meter("destino", &a.destino);
+            }
+            "sincronizar" => meter("carpeta", &a.pos),
+            "recibir" => meter("destino", &a.destino),
+            "android" => match a.pos.first().map(|s| s.as_str()) {
+                Some("importar") => meter("destino", &a.destino),
+                Some("exportar") => meter("origen", &a.origen),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    v
+}
+
+/// Espacio de las unidades de un comando, medido antes de empezar (y guardado para el informe).
+pub struct ContextoEspacio {
+    pub rutas: Vec<(String, String)>,
+    pub antes: Vec<organizador_core::espacio::Unidad>,
+}
+
 /// Ejecuta un comando (sin el nombre del programa). Devuelve el código de salida: 0 bien, 1 errores, 2 uso incorrecto.
+/// Al empezar y al terminar se indica el espacio libre de todas las unidades usadas.
 pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 {
+    let rutas = rutas_para_espacio(args);
+    let ctx = ContextoEspacio { antes: organizador_core::espacio::instantanea(&rutas), rutas };
+    if !ctx.antes.is_empty() {
+        sal(&organizador_core::espacio::linea_antes(&ctx.antes), false);
+    }
+    let c = ejecutar_comando(args, sal.clone(), cancelar, &ctx);
+    if !ctx.antes.is_empty() {
+        let ahora = organizador_core::espacio::instantanea(&ctx.rutas);
+        sal(&organizador_core::espacio::linea_despues(&ctx.antes, &ahora), false);
+    }
+    c
+}
+
+fn ejecutar_comando(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>, espacio: &ContextoEspacio) -> i32 {
     let out = |m: &str| sal(m, false);
     let err = |m: &str| sal(m, true);
     let a = match parse(args) {
@@ -235,7 +288,8 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
             out(&format!("Resumen: {} copiados, {} omitidos, {} errores.", r.copiados, r.omitidos, r.errores));
             if let Some(ri) = &a.informe {
                 let ent = eng.informe();
-                match organizador_core::informe::escribir(&PathBuf::from(ri), &ent, &a.origen, &a.destino) {
+                let ahora = organizador_core::espacio::instantanea(&espacio.rutas);
+                match organizador_core::informe::escribir_con_espacio(&PathBuf::from(ri), &ent, &a.origen, &a.destino, &espacio.antes, &ahora) {
                     Ok(v) => out(&format!("📋 Informe: {}", v.join(", "))),
                     Err(e) => { err(&format!("❌ No se pudo escribir el informe: {e}")); }
                 }
@@ -429,9 +483,16 @@ pub fn ejecutar(args: &[String], sal: Salida, cancelar: Arc<AtomicBool>) -> i32 
             }
         }
         "discos" => {
+            use organizador_core::espacio::{formato_bytes, libre};
             let v = organizador_core::volumenes::volumenes_conectados();
             if v.is_empty() { out("No se pudo leer la lista de discos (solo disponible en Windows)."); return 0; }
-            for d in v { out(&format!("{}  {}  serie {}  {}", d.raiz, if d.etiqueta.is_empty() { "(sin nombre)" } else { &d.etiqueta }, d.serie, d.guid)); }
+            for d in v {
+                let esp = match libre(Path::new(&d.raiz)) {
+                    Some((l, t)) => format!("{} libres de {}", formato_bytes(l), formato_bytes(t)),
+                    None => "espacio no disponible".to_string(),
+                };
+                out(&format!("{}  {}  serie {}  {}  {}", d.raiz, if d.etiqueta.is_empty() { "(sin nombre)" } else { &d.etiqueta }, d.serie, d.guid, esp));
+            }
             0
         }
         "cancelar-apagado" => match organizador_core::apagado::cancelar() { Ok(()) => { out("Apagado cancelado (si había uno programado)."); 0 } Err(e) => { err(&format!("No se pudo cancelar: {e}")); 1 } },

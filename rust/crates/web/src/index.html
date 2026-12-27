@@ -70,6 +70,7 @@ input[type=text]{width:100%;font:inherit;color:var(--tx);background:#0f131b;bord
 <div class="row" style="flex-wrap:wrap"><small style="color:var(--tx2)">Carpetas</small><span id="cfs"></span></div>
 <div class="row" style="flex-wrap:wrap"><small style="color:var(--tx2)">Opciones</small><span id="cos"></span></div>
 <div class="row" id="ctk" style="display:none"><small style="color:var(--tx2)">Clave</small><input type="password" id="ctoken" placeholder="clave (se añade como --clave)" style="max-width:260px" autocomplete="off"><button class="mini" onclick="insClave()">Añadir al comando</button></div></div></div>
+<div class="card" id="cE" style="display:none"><h3>Espacio libre en las unidades usadas</h3><div id="lE" style="font:12.5px Consolas,monospace"></div><small style="color:var(--tx2)">Consultar el espacio libre no lee el disco: la copia va igual de rápida.</small></div>
 <div class="card"><div id="bot" style="display:flex;gap:8px"><button class="pri" id="go" onclick="iniciar()">Empezar</button><button id="prev" onclick="vistaPrevia()" style="display:none">Vista previa (no toca nada)</button><button id="stop" onclick="cancelar()" disabled>Cancelar</button></div><div id="eq" style="margin-top:10px;color:var(--tx2);font:12px Consolas,monospace;word-break:break-all"></div>
 <div class="bar" id="bar"><i></i></div><div id="bytes" style="color:var(--tx2);font-size:12px;margin:-4px 0 6px"></div><div id="log"></div><div id="res"></div><div id="grupos"></div></div>
 </main>
@@ -148,7 +149,7 @@ function draw(){CA();if(tab=='consola')setTimeout(constructor,0);document.queryS
  if(formas[tab])document.getElementById('patron').value=formas[tab].patron;
  document.getElementById('limpiezaNombre').style.display=tab=='copiar'?'':'none';
  lista('O');lista('D');av();actualizarVistaNombre();document.getElementById('grupos').innerHTML='';}
-function lista(w){setTimeout(eq,0);const a=w=='O'?O:D;document.getElementById('l'+w).innerHTML=a.map((p,i)=>`<div class="row"><div class="p" title="${esc(p).replace(/"/g,'&quot;')}">${esc(p)}</div><button class="mini" onclick="quitar('${w}',${i})">Quitar</button></div>`).join('')||'<div style="color:var(--tx2)">Ninguna todavía</div>'}
+function lista(w){setTimeout(eq,0);planEspacio();const a=w=='O'?O:D;document.getElementById('l'+w).innerHTML=a.map((p,i)=>`<div class="row"><div class="p" title="${esc(p).replace(/"/g,'&quot;')}">${esc(p)}</div><button class="mini" onclick="quitar('${w}',${i})">Quitar</button></div>`).join('')||'<div style="color:var(--tx2)">Ninguna todavía</div>'}
 function quitar(w,i){(w=='O'?O:D).splice(i,1);lista(w);GU()}
 const f=k=>{const e=document.getElementById('f_'+k);return !!e&&e.checked};
 function av(){if(tab=='copiar')formas.copiar.mejor=f('fecha_mejor');if(tab=='recibir')formas.recibir.clasico=f('nombre_fecha');actualizarModoNombre();eq();if(tab=='recibir'){const b=document.getElementById('rbanner'),k=document.getElementById('x_clave').value,sc=f('sin_clave');if(sc){b.style.background='#4a1d1d';b.textContent='⚠ ESCUCHARÁ SIN CLAVE: solo WiFi de casa. Cualquiera en tu red podría enviar ficheros.'}else if(k.length>=8){b.style.background='#16352a';b.textContent='🔒 Escuchará con clave.'}else{b.style.background='#33290f';b.textContent='Escribe una clave de 8 o más caracteres, o marca (a propósito) escuchar sin clave. No se escucha sin clave por defecto.'}}document.getElementById('cS').style.display=tab=='copiar'?'':'none';document.getElementById('cF').style.display=tab=='copiar'?'':'none';document.getElementById('cU').style.display=(tab=='duplicados'&&f('similares'))?'':'none';if(tab=='copiar')sesCargar();const a=document.getElementById('aviso');let m='';
@@ -254,9 +255,29 @@ async function lanza(body,cab){const r=await api('/api/run',{method:'POST',body:
  job=1;desde=0;t0=Date.now();document.getElementById('log').textContent=cab?cab+'\n':'';document.getElementById('res').textContent='';document.getElementById('grupos').innerHTML='';
  document.getElementById('go').disabled=true;document.getElementById('stop').disabled=false;document.getElementById('bar').classList.add('ind');
  timer=setInterval(sondear,400)}
+const fb=b=>{const t=b/1099511627776;if(t>=1)return t.toFixed(1).replace('.',',')+' TB';const g=b/1073741824;if(g>=1)return g.toFixed(1).replace('.',',')+' GB';const m=b/1048576;if(m>=1)return Math.round(m)+' MB';return Math.round(b/1024)+' KB'};
+let tEspacio=null,espacioCache='';
+function planEspacio(){clearTimeout(tEspacio);tEspacio=setTimeout(refrescarEspacio,200)}
+function pintaEspacio(u,antes){
+ const caja=document.getElementById('cE'),el=document.getElementById('lE');
+ if(!u||!u.length){caja.style.display='none';espacioCache='';return}
+ caja.style.display='';
+ const h=u.map(x=>{const rol=(x.roles||[]).join(', ');let extra='';
+  if(antes){const a=antes.find(y=>y.raiz===x.raiz);
+   if(a){const d=x.libre-a.libre;extra=d===0?' · <span style="color:var(--tx2)">sin cambios</span>':d<0?' · <span style="color:var(--warn)">'+fb(-d)+' menos</span>':' · <span style="color:var(--ok)">'+fb(d)+' más</span>'}
+   else extra=' · <span style="color:var(--tx2)">no estaba al empezar</span>'}
+  return '<div style="padding:2px 0">'+esc(x.raiz)+' <small style="color:var(--tx2)">('+esc(rol)+')</small> — <b>'+fb(x.libre)+'</b> libres de '+fb(x.total)+extra+'</div>'}).join('');
+ if(h!==espacioCache){el.innerHTML=h;espacioCache=h}}
+async function refrescarEspacio(){
+ if(job)return;
+ const rutas=[...O.map(p=>({rol:'origen',ruta:p})),...D.map(p=>({rol:'destino',ruta:p}))].filter(x=>x.ruta);
+ if(!rutas.length){pintaEspacio([],null);return}
+ try{const r=await api('/api/espacio',{method:'POST',body:JSON.stringify({rutas})});pintaEspacio(r.unidades,null)}catch(_){}
+}
 let t0=0;async function sondear(){const r=await api('/api/job?desde='+desde);const L=document.getElementById('log');
  {const B=document.getElementById('bytes');if(r.bytes>0){const s=(Date.now()-t0)/1000;B.textContent=mb(r.bytes)+' copiados'+(s>1?' · '+(r.bytes/1048576/s).toFixed(1)+' MB/s':'')}else B.textContent=''}
  if(r.log&&r.log.length){const b=L.scrollTop+L.clientHeight>=L.scrollHeight-20;L.textContent+=r.log.join('\n')+'\n';desde=r.total;if(b)L.scrollTop=L.scrollHeight}
+ if(r.discos&&r.discos.antes&&r.discos.antes.length)pintaEspacio(r.discos.ahora,r.discos.antes);
  if(r.hecho){clearInterval(timer);job=null;document.getElementById('go').disabled=false;document.getElementById('stop').disabled=true;document.getElementById('bar').classList.remove('ind');
   const e=document.getElementById('res');e.className=r.errores?'err':'ok';e.textContent=(r.errores?'⚠ ':'✅ ')+r.resumen;
   if(r.grupos&&tab=='duplicados')mostrarGrupos(r.grupos);else if(r.borrado)document.getElementById('grupos').innerHTML=''}}

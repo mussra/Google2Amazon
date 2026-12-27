@@ -139,3 +139,35 @@ fn explorador_de_carpetas_lista_solo_directorios() {
         assert!(v["error"].is_string(), "{r}");
     }
 }
+
+#[test]
+fn el_espacio_libre_se_ve_antes_y_durante_la_copia() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (o, d) = (tmp.path().join("o"), tmp.path().join("d"));
+    std::fs::create_dir_all(&o).unwrap();
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(o.join("a.jpg"), vec![3u8; 200_000]).unwrap();
+    let (p, t) = organizador_web::iniciar().unwrap();
+    // Antes de empezar: la pestaña pregunta por las carpetas elegidas.
+    let cuerpo = serde_json::json!({"rutas":[{"rol":"origen","ruta":o.to_str().unwrap()},{"rol":"destino","ruta":d.to_str().unwrap()}]});
+    let (c, r) = http(p, "POST", "/api/espacio", None, Some(&t), &cuerpo.to_string());
+    assert_eq!(c, 200, "{r}");
+    let v: serde_json::Value = serde_json::from_str(&r).unwrap();
+    assert_eq!(v["unidades"].as_array().unwrap().len(), 1, "{v}");
+    assert!(v["unidades"][0]["total"].as_u64().unwrap() > 0, "{v}");
+    // Sin token no se consulta.
+    assert_eq!(http(p, "POST", "/api/espacio", None, None, &cuerpo.to_string()).0, 403);
+    // Durante y después: el trabajo lleva las unidades y su papel.
+    let body = serde_json::json!({"args":["copiar","--origen",o.to_str().unwrap(),"--destino",d.to_str().unwrap(),"--hash"]});
+    let (_, r) = http(p, "POST", "/api/run", None, Some(&t), &body.to_string());
+    assert!(r.contains("\"ok\":true"), "{r}");
+    let v = esperar(p, &t);
+    let antes = v["discos"]["antes"].as_array().unwrap();
+    assert_eq!(antes.len(), 1, "{v}");
+    let roles: Vec<&str> = antes[0]["roles"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
+    assert_eq!(roles, vec!["origen", "destino"], "{v}");
+    assert!(v["discos"]["ahora"][0]["libre"].as_u64().is_some(), "{v}");
+    let log: String = v["log"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect::<Vec<_>>().join("\n");
+    assert!(log.contains("Espacio libre antes:") && log.contains("Espacio después:"), "{log}");
+    assert!(d.join("a.jpg").exists());
+}

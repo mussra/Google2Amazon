@@ -255,3 +255,51 @@ fn sesion_con_disco_que_cambio_de_letra_pide_confirmacion_y_nunca_usa_otro_disco
     assert!(l.contains("Pendrive") && l.contains("No se copia nada"), "{l}");
     std::env::remove_var("ORGANIZADOR_VOLUMENES_JSON");
 }
+
+#[test]
+fn copiar_indica_el_espacio_libre_antes_y_despues() {
+    let d = tempfile::tempdir().unwrap();
+    let (o, t) = (d.path().join("o"), d.path().join("t"));
+    std::fs::create_dir_all(&o).unwrap();
+    std::fs::write(o.join("a.jpg"), vec![4u8; 300_000]).unwrap();
+    let (c, log) = correr(&["copiar", "--origen", o.to_str().unwrap(), "--destino", t.to_str().unwrap()]);
+    assert_eq!(c, 0, "{log}");
+    let antes = log.find("💽 Espacio libre antes:").unwrap_or_else(|| panic!("sin línea de espacio antes: {log}"));
+    let despues = log.find("💽 Espacio después:").unwrap_or_else(|| panic!("sin línea de espacio después: {log}"));
+    assert!(antes < despues, "las líneas van al principio y al final: {log}");
+    // La unidad del origen y la del destino son la misma carpeta temporal: se junta en una sola entrada.
+    let linea = log[antes..].lines().next().unwrap();
+    assert!(linea.contains("(origen, destino)"), "{linea}");
+    assert!(linea.contains("libres de"), "{linea}");
+    assert!(log[despues..].contains("libres de"), "{log}");
+    assert!(t.join("a.jpg").exists(), "la copia se hizo");
+}
+
+#[test]
+fn el_informe_guarda_el_espacio_de_las_unidades() {
+    let d = tempfile::tempdir().unwrap();
+    let (o, t) = (d.path().join("o"), d.path().join("t"));
+    std::fs::create_dir_all(&o).unwrap();
+    std::fs::write(o.join("a.jpg"), "uno").unwrap();
+    let inf = d.path().join("inf.html");
+    let (c, log) = correr(&["copiar", "--origen", o.to_str().unwrap(), "--destino", t.to_str().unwrap(), "--informe", inf.to_str().unwrap()]);
+    assert_eq!(c, 0, "{log}");
+    let html = std::fs::read_to_string(&inf).unwrap();
+    assert!(html.contains("Espacio libre · antes:"), "{html}");
+    assert!(html.contains("después:"), "{html}");
+}
+
+#[test]
+fn la_simulacion_tambien_ensena_el_espacio_sin_tocar_nada() {
+    let d = tempfile::tempdir().unwrap();
+    let (o, t) = (d.path().join("o"), d.path().join("t"));
+    std::fs::create_dir_all(&o).unwrap();
+    std::fs::write(o.join("a.jpg"), "uno").unwrap();
+    let (c, log) = correr(&["copiar", "--origen", o.to_str().unwrap(), "--destino", t.to_str().unwrap(), "--simular"]);
+    assert_eq!(c, 0, "{log}");
+    assert!(log.contains("💽 Espacio libre antes:") && log.contains("💽 Espacio después:"), "{log}");
+    // El resto de pruebas escribe en el mismo disco a la vez: no se exige un cambio concreto,
+    // solo que la línea final lleve la unidad y su espacio.
+    assert!(log[log.find("💽 Espacio después:").unwrap()..].contains("libres de"), "{log}");
+    assert!(!t.join("a.jpg").exists(), "simular no copia");
+}

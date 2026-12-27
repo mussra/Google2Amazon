@@ -24,3 +24,4 @@ pub mod informe;
 pub mod apagado;
 pub mod progreso;
 pub mod borrado_dup;
+pub mod espacio;

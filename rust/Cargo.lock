@@ -563,6 +563,7 @@ dependencies = [
  "filetime",
  "image",
  "kamadak-exif",
+ "libc",
  "rayon",
  "regex",
  "serde",

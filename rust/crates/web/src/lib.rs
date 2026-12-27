@@ -29,13 +29,33 @@ struct Trabajo {
     cancelar: Arc<AtomicBool>,
 }
 
+/// Espacio libre de las unidades del trabajo en curso: cómo estaban al empezar y cómo están ahora.
+/// Se refresca en un hilo aparte para que una unidad de red lenta no retrase las respuestas.
+struct Discos {
+    rutas: Vec<(String, String)>,
+    antes: Value,
+    ahora: Value,
+}
+
+impl Default for Discos {
+    fn default() -> Self {
+        Self { rutas: vec![], antes: Value::Array(vec![]), ahora: Value::Array(vec![]) }
+    }
+}
+
 struct Estado {
     token: String,
     puerto: u16,
     trabajo: Mutex<Option<Arc<Mutex<Trabajo>>>>,
     bytes: Arc<AtomicU64>,
+    discos: Arc<Mutex<Discos>>,
     ruta_opciones: PathBuf,
     opciones: Mutex<std::io::Result<serde_json::Map<String, Value>>>,
+}
+
+/// Unidades en JSON para la interfaz.
+fn unidades_json(u: &[organizador_core::espacio::Unidad]) -> Value {
+    Value::Array(u.iter().map(|x| json!({"raiz": x.raiz, "roles": x.roles, "libre": x.libre, "total": x.total, "ejemplo": x.ejemplo})).collect())
 }
 
 fn aleatorio() -> String {
@@ -54,7 +74,7 @@ pub fn iniciar() -> std::io::Result<(u16, String)> {
     let puerto = l.local_addr()?.port();
     let ruta_opciones = organizador_core::sessions::carpeta_app().join("ultimas-opciones-gui.json");
     let opciones = Mutex::new(ultimas_opciones::cargar(&ruta_opciones));
-    let st = Arc::new(Estado { token: aleatorio(), puerto, trabajo: Mutex::new(None), bytes: Arc::new(AtomicU64::new(0)), ruta_opciones, opciones });
+    let st = Arc::new(Estado { token: aleatorio(), puerto, trabajo: Mutex::new(None), bytes: Arc::new(AtomicU64::new(0)), discos: Arc::new(Mutex::new(Discos::default())), ruta_opciones, opciones });
     let token = st.token.clone();
     std::thread::spawn(move || {
         for c in l.incoming().flatten() {
@@ -172,6 +192,20 @@ fn atender(mut c: TcpStream, st: Arc<Estado>) -> Option<()> {
             let v: Value = serde_json::from_slice(&req.cuerpo).unwrap_or(Value::Null);
             json_resp(&mut c, lanzar(&st, v));
         }
+        ("POST", "/api/espacio") => {
+            // {"rutas": [{"rol": "origen", "ruta": "C:\\fotos"}, ...]}: espacio de las carpetas elegidas.
+            let v: Value = serde_json::from_slice(&req.cuerpo).unwrap_or(Value::Null);
+            let rutas: Vec<(String, String)> = v["rutas"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .take(24)
+                        .filter_map(|x| Some((x["rol"].as_str().unwrap_or("carpeta").to_string(), x["ruta"].as_str()?.to_string())))
+                        .collect()
+                })
+                .unwrap_or_default();
+            json_resp(&mut c, json!({"unidades": unidades_json(&organizador_core::espacio::instantanea(&rutas))}));
+        }
         ("GET", "/api/job") => {
             let desde: usize = q("desde").and_then(|x| x.parse().ok()).unwrap_or(0);
             let t = st.trabajo.lock().unwrap().clone();
@@ -180,8 +214,9 @@ fn atender(mut c: TcpStream, st: Arc<Estado>) -> Option<()> {
                 Some(t) => {
                     let t = t.lock().unwrap();
                     let nuevas: Vec<&String> = t.log.iter().skip(desde).collect();
+                    let discos = { let d = st.discos.lock().unwrap(); json!({"antes": d.antes.clone(), "ahora": d.ahora.clone()}) };
                     json_resp(&mut c, json!({"activo": !t.hecho, "hecho": t.hecho, "log": nuevas, "total": t.log.len(),
-                        "resumen": t.resumen, "errores": t.errores, "grupos": t.grupos, "bytes": organizador_core::progreso::leer()}));
+                        "resumen": t.resumen, "errores": t.errores, "grupos": t.grupos, "bytes": organizador_core::progreso::leer(), "discos": discos}));
                 }
             }
         }
@@ -298,8 +333,35 @@ fn lanzar(st: &Arc<Estado>, v: Value) -> Value {
     if args.first().map(|s| s == "duplicados").unwrap_or(false) && !args.iter().any(|a| a == "--json") { args.push("--json".into()); }
     let t = Arc::new(Mutex::new(Trabajo::default()));
     organizador_core::progreso::reiniciar();
+    // Espacio libre de las unidades implicadas: se mide antes de empezar y se refresca mientras dura.
+    let rutas = comandos::rutas_para_espacio(&args);
+    let antes = organizador_core::espacio::instantanea(&rutas);
+    {
+        let mut d = st.discos.lock().unwrap();
+        d.rutas = rutas.clone();
+        d.antes = unidades_json(&antes);
+        d.ahora = unidades_json(&antes);
+    }
     *st.trabajo.lock().unwrap() = Some(t.clone());
     let cancelar = t.lock().unwrap().cancelar.clone();
+    {
+        let discos = st.discos.clone();
+        let trabajo = t.clone();
+        let vivas = rutas.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            let ahora = organizador_core::espacio::instantanea(&vivas);
+            if let Ok(mut d) = discos.lock() {
+                // Si ya hay otro trabajo con otras carpetas, este refresco es viejo: no se escribe.
+                if d.rutas == vivas {
+                    d.ahora = unidades_json(&ahora);
+                }
+            }
+            if trabajo.lock().map(|g| g.hecho).unwrap_or(true) {
+                break;
+            }
+        });
+    }
     std::thread::spawn(move || {
         let t2 = t.clone();
         let sal: comandos::Salida = Arc::new(move |m, _| {

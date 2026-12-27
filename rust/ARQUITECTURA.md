@@ -24,6 +24,7 @@ comportamiento: cada test Python (108) tiene que tener su equivalente Rust antes
 | hash_cache / checkpoint | persistence.py | 1c |
 | config, i18n | persistence.py, localization.py | 2 |
 | adb | adb_source.py | 4 |
+| espacio (espacio libre de las unidades usadas) | — (nuevo) | 1b |
 
 ## Fases entregables
 - **Fase 1** (core de copiado y duplicados): 1a duplicados+reglas+máscaras; 1b copia verificada (multidestino, varios orígenes,
@@ -45,3 +46,9 @@ comportamiento: cada test Python (108) tiene que tener su equivalente Rust antes
 ### Últimas opciones de la GUI
 
 La interfaz recuerda automáticamente las carpetas, la fórmula, los filtros y las opciones habituales de cada pestaña en `ultimas-opciones-gui.json`, dentro de la carpeta local del Organizador. El archivo es independiente de las sesiones con nombre y se lee aunque el proceso se abra con otro puerto. Una lista vacía o una opción desmarcada también se recuerdan. Las carpetas se recuerdan por ruta; para identificar discos por volumen aunque cambie su letra se sigue usando una sesión con nombre. El borrador de Consola y la clave de Recibir no se guardan. Las opciones con riesgo (mover o borrar archivos, apagar, desactivar la verificación, escuchar sin clave) se desactivan al volver a abrir el programa; no se ejecuta nada automáticamente.
+
+### Espacio libre de las unidades
+
+Toda operación que copia indica el espacio libre de **todas** las unidades que usa (todos los orígenes y todos los destinos; si varias carpetas están en el mismo disco se muestra una sola vez, con sus papeles). Se escribe una línea al empezar y otra al terminar con lo que ha cambiado en cada unidad (`3,2 GB menos`), la interfaz tiene un panel que se refresca mientras avanza la copia, el informe HTML lo guarda y `organizador discos` enseña el espacio de cada disco conectado.
+
+La consulta es una llamada al sistema (`statvfs` en Linux/macOS, `GetDiskFreeSpaceExW` en Windows; sin PowerShell ni procesos externos): no abre ni lee ningún fichero, así que la copia va igual de rápida. En la interfaz se refresca en un hilo aparte cada 1,5 s, para que una unidad de red lenta no retrase las respuestas. Si el destino aún no existe se consulta su primera carpeta existente. No se guarda nada entre sesiones: el espacio es siempre el del momento.

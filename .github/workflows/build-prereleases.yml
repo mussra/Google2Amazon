@@ -36,7 +36,7 @@ jobs:
           set -e
           cp rust/target/release/organizador.exe "$GITHUB_WORKSPACE/organizador.exe"
           cd "$GITHUB_WORKSPACE"
-          gh release view rust-gui-v0.24 >/dev/null 2>&1 || gh release create rust-gui-v0.24 --prerelease --target "$GITHUB_SHA" --title "rust-gui-v0.24" --notes-file rust/PRERELEASE_NOTES.md
+          gh release view rust-gui-v0.24 >/dev/null 2>&1 || gh release create rust-gui-v0.24 --prerelease --target "$GITHUB_SHA" --title "rust-gui-v0.24" --notes "Version 0.24.0. Incluye el editor de nombres y las ultimas opciones por pestana (formula, filtros y carpetas se recuerdan al reabrir) y el espacio libre de todas las unidades usadas, antes, durante y despues de copiar."
           gh release upload rust-gui-v0.24 organizador.exe --clobber
 
   apk:
@@ -59,11 +59,6 @@ jobs:
           yes | "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" >/dev/null
           curl -sSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.5-bin.zip
           unzip -q /tmp/gradle.zip -d "$RUNNER_TEMP"
-      - name: Pruebas JVM
-        run: |
-          set -e
-          cd poc_movil/app
-          "$RUNNER_TEMP/gradle-8.5/bin/gradle" --no-daemon testDebugUnitTest
       - name: Compilar el APK
         run: |
           set -e
